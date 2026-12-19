@@ -1,0 +1,159 @@
+#include <algorithm>
+#include <cmath>
+
+#include "ext/json.hpp"
+#include "src/CrosshairState.h"
+#include "src/Settings/Settings.h"
+
+namespace {
+    using Json = nlohmann::json;
+    using CrosshairProduct::Profile;
+
+    template<typename T>
+    void ReadValue(const Json& object, const char* key, T& value) {
+        try {
+            if (object.contains(key)) value = object.at(key).get<T>();
+        } catch (...) {
+        }
+    }
+
+    void ReadFloat(const Json& object, const char* key, float& value, const float minimum, const float maximum) {
+        const auto entry = object.find(key);
+        if (entry == object.end() || !entry->is_number()) return;
+        float candidate = value;
+        ReadValue(object, key, candidate);
+        if (std::isfinite(candidate)) value = std::clamp(candidate, minimum, maximum);
+    }
+
+    void ReadColor(const Json& object, const char* key, std::array<float, 4>& color) {
+        const auto entry = object.find(key);
+        if (entry == object.end() || !entry->is_array() || entry->size() != color.size()) return;
+        if (!std::all_of(entry->begin(), entry->end(), [](const Json& channel) { return channel.is_number(); })) return;
+        auto candidate = color;
+        ReadValue(object, key, candidate);
+        for (std::size_t index = 0; index < color.size(); ++index) {
+            if (std::isfinite(candidate[index])) color[index] = std::clamp(candidate[index], 0.0f, 1.0f);
+        }
+    }
+
+    void ReadArms(const Json& object, const char* key, std::array<bool, 4>& arms) {
+        const auto entry = object.find(key);
+        if (entry == object.end() || !entry->is_array() || entry->size() != arms.size()) return;
+        if (!std::all_of(entry->begin(), entry->end(), [](const Json& arm) { return arm.is_boolean(); })) return;
+        ReadValue(object, key, arms);
+    }
+
+    void LoadProfile(const Json& object, Profile& profile) {
+        int style = static_cast<int>(profile.style);
+        ReadValue(object, "crosshairStyle", style);
+        profile.style = style == 3 ? CrosshairProduct::Style::Cross : static_cast<CrosshairProduct::Style>(std::clamp(style, 0, 5));
+        ReadFloat(object, "crosshairSize", profile.size, 1.0f, 30.0f);
+        ReadFloat(object, "crosshairGap", profile.gap, 0.0f, 20.0f);
+        ReadFloat(object, "crosshairThickness", profile.thickness, 1.0f, 8.0f);
+        ReadValue(object, "crosshairCenterDot", profile.centerDot);
+        ReadFloat(object, "crosshairDotSize", profile.dotSize, 1.0f, 8.0f);
+        ReadValue(object, "crosshairOutline", profile.outline);
+        ReadFloat(object, "crosshairOutlineThickness", profile.outlineThickness, 0.5f, 4.0f);
+        ReadColor(object, "crosshairColor", profile.color);
+        ReadValue(object, "crosshairInnerLines", profile.innerLines);
+        if (object.contains("crosshairStyle") && object.at("crosshairStyle").is_number_integer() && !object.contains("crosshairArms")) profile.arms = {true, true, true, true};
+        ReadArms(object, "crosshairArms", profile.arms);
+        if (style == 3) profile.arms[3] = false;
+        const auto outer = object.find("crosshairOuterLines");
+        if (outer != object.end() && outer->is_object()) {
+            ReadValue(*outer, "enabled", profile.outer.enabled);
+            ReadFloat(*outer, "size", profile.outer.size, 1.0f, 30.0f);
+            ReadFloat(*outer, "gap", profile.outer.gap, 0.0f, 40.0f);
+            ReadFloat(*outer, "thickness", profile.outer.thickness, 1.0f, 8.0f);
+            ReadArms(*outer, "arms", profile.outer.arms);
+            ReadColor(*outer, "color", profile.outer.color);
+        }
+        ReadValue(object, "crosshairSquareDot", profile.squareDot);
+        ReadValue(object, "crosshairCustomDotColor", profile.customDotColor);
+        ReadColor(object, "crosshairDotColor", profile.dotColor);
+        ReadValue(object, "crosshairSoftOutline", profile.softOutline);
+        ReadColor(object, "crosshairOutlineColor", profile.outlineColor);
+    }
+
+    void SaveProfile(Json& object, const Profile& profile) {
+        object["crosshairStyle"] = static_cast<int>(profile.style);
+        object["crosshairSize"] = profile.size;
+        object["crosshairGap"] = profile.gap;
+        object["crosshairThickness"] = profile.thickness;
+        object["crosshairCenterDot"] = profile.centerDot;
+        object["crosshairDotSize"] = profile.dotSize;
+        object["crosshairOutline"] = profile.outline;
+        object["crosshairOutlineThickness"] = profile.outlineThickness;
+        object["crosshairColor"] = profile.color;
+        object["crosshairInnerLines"] = profile.innerLines;
+        object.erase("crosshairIndependentAxes");
+        object.erase("crosshairVerticalSize");
+        object.erase("crosshairVerticalGap");
+        object["crosshairArms"] = profile.arms;
+        object.erase("crosshairRotation");
+        object["crosshairOuterLines"] = {
+            {"enabled", profile.outer.enabled}, {"size", profile.outer.size}, {"gap", profile.outer.gap}, {"thickness", profile.outer.thickness}, {"arms", profile.outer.arms}, {"color", profile.outer.color},
+        };
+        object["crosshairSquareDot"] = profile.squareDot;
+        object["crosshairCustomDotColor"] = profile.customDotColor;
+        object["crosshairDotColor"] = profile.dotColor;
+        object["crosshairSoftOutline"] = profile.softOutline;
+        object["crosshairOutlineColor"] = profile.outlineColor;
+    }
+
+    void Reset() {
+        CrosshairProduct::state.obscured.store(false, std::memory_order_release);
+        CrosshairProduct::state.activeChampion.store(nullptr, std::memory_order_release);
+        CrosshairProduct::SetCharge({});
+        CrosshairProduct::SetConfiguration({});
+    }
+
+    void Load(const Json& root) {
+        if (!root.contains("features") || !root.at("features").is_object()) return;
+        const Json& features = root.at("features");
+        CrosshairProduct::Configuration configuration;
+        ReadValue(features, "crosshair", configuration.enabled);
+        ReadValue(features, "crosshairChargeIndicator", configuration.charge.enabled);
+        ReadFloat(features, "crosshairChargeThickness", configuration.charge.thickness, 1.0f, 8.0f);
+        ReadValue(features, "crosshairChargeCustomColor", configuration.charge.customColor);
+        ReadColor(features, "crosshairChargeColor", configuration.charge.color);
+        ReadValue(features, "crosshairPreviewBackground", configuration.previewBackground);
+        // Existing flat settings remain the general profile, so older files need no migration.
+        LoadProfile(features, configuration.general);
+        const auto profiles = features.find("crosshairChampions");
+        if (profiles != features.end() && profiles->is_object()) {
+            // Restrict stored profiles to the known roster and ignore malformed entries.
+            for (const auto& champion : CrosshairProduct::Champions()) {
+                const auto entry = profiles->find(champion);
+                if (entry == profiles->end() || !entry->is_object()) continue;
+                Profile profile = configuration.general;
+                LoadProfile(*entry, profile);
+                configuration.champions.emplace(champion, profile);
+            }
+        }
+        CrosshairProduct::SetConfiguration(std::move(configuration));
+    }
+
+    void Save(Json&, Json& features, Json&) {
+        const auto configuration = CrosshairProduct::GetConfiguration();
+        features["crosshair"] = configuration.enabled;
+        features["crosshairChargeIndicator"] = configuration.charge.enabled;
+        features["crosshairChargeThickness"] = configuration.charge.thickness;
+        features["crosshairChargeCustomColor"] = configuration.charge.customColor;
+        features["crosshairChargeColor"] = configuration.charge.color;
+        features["crosshairPreviewBackground"] = configuration.previewBackground;
+        SaveProfile(features, configuration.general);
+        Json profiles = Json::object();
+        for (const auto& [champion, profile] : configuration.champions) {
+            SaveProfile(profiles[champion], profile);
+        }
+        // Replace the object so removing an override also removes it from disk.
+        features["crosshairChampions"] = std::move(profiles);
+    }
+} // namespace
+
+namespace CrosshairProduct {
+    void RegisterSettings() {
+        Settings::RegisterProduct({Reset, Load, Save});
+    }
+} // namespace CrosshairProduct
