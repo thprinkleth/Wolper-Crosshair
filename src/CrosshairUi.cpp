@@ -1,15 +1,20 @@
 #include "CrosshairUi.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ext/imgui/imgui.h"
 #include "Features/CrosshairOverlay.h"
 #include "src/CrosshairBackgrounds.h"
+#include "src/CrosshairEditor.h"
+#include "src/CrosshairHistory.h"
 #include "src/CrosshairState.h"
 #include "src/CrosshairShareCode.h"
 #include "src/Game/GameContext.h"
@@ -31,9 +36,20 @@ namespace {
 
     std::string g_selectedChampion;
     char g_championSearch[64]{};
-    char g_codeText[257]{};
+    char g_codeText[CrosshairProduct::ShareCode::kMaxLength + 1]{};
     const char* g_codeError = nullptr;
     bool g_codeEditing = false;
+
+    constexpr int kMostSaved = 23;
+
+    struct SavedCrosshair {
+        std::string code;
+        // Empty when a newer version wrote the code.
+        std::optional<CrosshairProduct::Profile> profile;
+    };
+
+    // The saved codes, read once.
+    std::vector<SavedCrosshair> g_saved;
 
     const char* ProfileName(const std::string& champion) {
         return champion.empty() ? "Default" : champion.c_str();
@@ -222,7 +238,10 @@ namespace {
         ProfilePicker(configuration);
         UiWidgets::EndRow();
         if (!g_selectedChampion.empty() && configuration.champions.at(g_selectedChampion) != configuration.general) {
-            if (UiWidgets::ActionRow("Reset to Default")) configuration.champions.at(g_selectedChampion) = configuration.general;
+            if (UiWidgets::ActionRow("Reset to Default")) {
+                configuration.champions.at(g_selectedChampion) = configuration.general;
+                CrosshairEditor::AdaptTo(configuration.general.drawing);
+            }
         }
         UiWidgets::EndSection();
     }
@@ -257,6 +276,9 @@ namespace {
                 drawList->AddLine(ImVec2(center.x + inner, center.y + inner), ImVec2(center.x + outer, center.y - outer), color, thickness);
                 break;
             }
+            case CrosshairProduct::Style::Drawn:
+                CrosshairEditor::DrawPencil(drawList, center, size, color);
+                break;
             case CrosshairProduct::Style::Cross:
             default:
                 arm(0.0f);
@@ -271,28 +293,58 @@ namespace {
         DrawStyleIcon(drawList, center, size, static_cast<CrosshairProduct::Style>(style), color);
     }
 
-    bool CrosshairStyleSelector(CrosshairProduct::Style& style) {
+    void ChooseStyle(CrosshairProduct::Profile& profile, const CrosshairProduct::Style style) {
+        // The first drawing starts as the crosshair it replaces.
+        if (style == CrosshairProduct::Style::Drawn && !profile.drawing) {
+            profile.drawing = CrosshairProduct::SharedDrawing(DrawingFromShapes(profile));
+            CrosshairEditor::AdaptTo(profile.drawing);
+        }
+        profile.style = style;
+    }
+
+    // Puts a crosshair read from a code in the place of the edited one.
+    void Apply(CrosshairProduct::Profile& profile, const CrosshairProduct::Profile& chosen) {
+        const CrosshairProduct::Profile before = profile;
+        profile = chosen;
+        if (chosen.drawing) {
+            CrosshairEditor::AdaptTo(chosen.drawing);
+            return;
+        }
+        // Codes of the other styles carry no drawing; the one made here stays for later.
+        profile.drawing = before.drawing;
+        profile.drawingScale = before.drawingScale;
+        profile.smoothDrawing = before.smoothDrawing;
+    }
+
+    void CrosshairStyleSelector(CrosshairProduct::Profile& profile) {
         struct Item {
             CrosshairProduct::Style style;
             const char* name;
         };
         static const Item items[] = {
-            {CrosshairProduct::Style::Cross, "Cross"}, {CrosshairProduct::Style::Dot, "Dot"}, {CrosshairProduct::Style::Circle, "Circle"}, {CrosshairProduct::Style::XShape, "X"}, {CrosshairProduct::Style::Chevron, "Chevron"},
+            {CrosshairProduct::Style::Cross, "Cross"}, {CrosshairProduct::Style::Dot, "Dot"}, {CrosshairProduct::Style::Circle, "Circle"}, {CrosshairProduct::Style::XShape, "X"}, {CrosshairProduct::Style::Chevron, "Chevron"}, {CrosshairProduct::Style::Drawn, "Draw your own"},
         };
         constexpr int count = IM_ARRAYSIZE(items);
         constexpr float spacing = 6.0f;
         const float box = std::round(ImGui::GetFrameHeight() * 1.5f);
         UiWidgets::BeginRow("Shape", nullptr, box * count + spacing * (count - 1), box);
-        bool changed = false;
         for (int index = 0; index < count; ++index) {
-            if (UiWidgets::ChoiceTile(items[index].name, items[index].name, style == items[index].style, ImVec2(box, box), DrawStyleTileIcon, static_cast<int>(items[index].style))) {
-                style = items[index].style;
-                changed = true;
-            }
+            if (UiWidgets::ChoiceTile(items[index].name, items[index].name, profile.style == items[index].style, ImVec2(box, box), DrawStyleTileIcon, static_cast<int>(items[index].style))) ChooseStyle(profile, items[index].style);
             if (index < count - 1) ImGui::SameLine(0.0f, spacing);
         }
         UiWidgets::EndRow();
-        return changed;
+    }
+
+    // The edited crosshair's share code. A large drawing's takes long to work out, so it waits until a change is
+    // finished.
+    const std::string& CurrentCode(const CrosshairProduct::Profile& profile) {
+        static CrosshairProduct::Profile known;
+        static std::string code;
+        if (code.empty() || (profile != known && !ImGui::IsAnyItemActive())) {
+            code = CrosshairProduct::ShareCode::Encode(profile);
+            known = profile;
+        }
+        return code;
     }
 
     // One field for sharing: it shows the current crosshair's code, and a
@@ -300,7 +352,7 @@ namespace {
     void CodeField(CrosshairProduct::Profile& profile) {
         // Resync only while the field is idle so typing is never overwritten.
         if (!g_codeEditing) {
-            const std::string code = CrosshairProduct::ShareCode::Encode(profile);
+            const std::string& code = CurrentCode(profile);
             const std::size_t length = (std::min)(code.size(), sizeof(g_codeText) - 1);
             std::memcpy(g_codeText, code.data(), length);
             g_codeText[length] = '\0';
@@ -309,7 +361,7 @@ namespace {
         if (UiWidgets::TextField("##shareCode", "Paste a crosshair code", g_codeText, sizeof(g_codeText), ImGuiInputTextFlags_AutoSelectAll)) {
             const auto decoded = CrosshairProduct::ShareCode::Decode(g_codeText);
             g_codeError = decoded || !g_codeText[0] ? nullptr : decoded.error;
-            if (decoded) profile = decoded.profile;
+            if (decoded) Apply(profile, decoded.profile);
         }
         g_codeEditing = ImGui::IsItemActive();
         if (!g_codeEditing && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) UiWidgets::Tooltip("Copy to share, or paste a code to apply it.");
@@ -321,6 +373,83 @@ namespace {
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
         }
+    }
+
+    // Rows of equal tiles, as many side by side as fit at `smallest` wide. Call Place before each tile.
+    class TileGrid {
+    public:
+        static constexpr float kSpacing = 6.0f;
+
+        TileGrid(const int count, const float smallest, const float largest) {
+            const float available = ImGui::GetContentRegionAvail().x;
+            m_columns = std::clamp(static_cast<int>((available + kSpacing) / (smallest + kSpacing)), 1, count);
+            m_width = std::floor((std::min)((available - kSpacing * static_cast<float>(m_columns - 1)) / static_cast<float>(m_columns), largest));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(kSpacing, kSpacing));
+        }
+        ~TileGrid() {
+            ImGui::PopStyleVar();
+        }
+        TileGrid(const TileGrid&) = delete;
+        TileGrid& operator=(const TileGrid&) = delete;
+
+        void Place(const int index) const {
+            if (index % m_columns != 0) ImGui::SameLine();
+        }
+        float Width() const {
+            return m_width;
+        }
+
+    private:
+        int m_columns = 1;
+        float m_width = 0.0f;
+    };
+
+    void ReadSaved(const std::vector<std::string>& codes) {
+        if (std::equal(codes.begin(), codes.end(), g_saved.begin(), g_saved.end(), [](const std::string& code, const SavedCrosshair& saved) { return code == saved.code; })) return;
+        g_saved.clear();
+        for (const std::string& code : codes) {
+            auto decoded = CrosshairProduct::ShareCode::Decode(code);
+            g_saved.push_back({code, decoded ? std::optional(std::move(decoded.profile)) : std::nullopt});
+        }
+    }
+
+    void DrawSavedIcon(ImDrawList* draw, const ImVec2 center, const float size, const ImU32, const int index) {
+        DrawCrosshairIcon(draw, center, size * 1.7f, *g_saved[static_cast<std::size_t>(index)].profile);
+    }
+
+    void DrawPlusOrMinus(ImDrawList* draw, const ImVec2 center, const float size, const ImU32 color, const int plus) {
+        const float arm = size * 0.65f;
+        draw->AddLine(ImVec2(center.x - arm, center.y), ImVec2(center.x + arm, center.y), color, 1.8f);
+        if (plus) draw->AddLine(ImVec2(center.x, center.y - arm), ImVec2(center.x, center.y + arm), color, 1.8f);
+    }
+
+    // The player's own crosshairs to choose from. The last tile saves the edited one, or takes it off the list again
+    // while it is on it; either way it stays the one being edited.
+    void SavedCrosshairs(std::vector<std::string>& codes, CrosshairProduct::Profile& profile) {
+        const std::string current = CurrentCode(profile);
+        ReadSaved(codes);
+        const TileGrid grid(kMostSaved + 1, 44.0f, 60.0f);
+        const ImVec2 size(grid.Width(), grid.Width());
+        int place = 0;
+        for (std::size_t index = 0; index < g_saved.size(); ++index) {
+            const SavedCrosshair& saved = g_saved[index];
+            if (!saved.profile) continue;
+            grid.Place(place++);
+            if (UiWidgets::ChoiceTile(saved.code.c_str(), nullptr, saved.code == current, size, DrawSavedIcon, static_cast<int>(index))) Apply(profile, *saved.profile);
+        }
+
+        const auto listed = std::find(codes.begin(), codes.end(), current);
+        const bool save = listed == codes.end();
+        const bool full = save && static_cast<int>(codes.size()) >= kMostSaved;
+        grid.Place(place);
+        ImGui::BeginDisabled(full);
+        if (UiWidgets::ChoiceTile("save", save ? "Save this crosshair" : "Remove from saved", false, size, DrawPlusOrMinus, save ? 1 : 0)) {
+            if (save)
+                codes.push_back(current);
+            else
+                codes.erase(listed);
+        }
+        ImGui::EndDisabled();
     }
 
     // One preview background choice: a map thumbnail, or the plain card when `texture` is invalid.
@@ -362,18 +491,11 @@ namespace {
         }
         if (maps.empty()) return;
 
-        // Wrap into as many columns of roughly 56 px tiles as the width allows.
-        constexpr float spacing = 6.0f;
         const int count = static_cast<int>(maps.size()) + 1;
-        const float available = ImGui::GetContentRegionAvail().x;
-        const int columns = std::clamp(static_cast<int>((available + spacing) / (56.0f + spacing)), 1, count);
-        const float width = (std::min)((available - spacing * (columns - 1)) / columns, 72.0f);
-        const ImVec2 size(width, std::round(width * 9.0f / 16.0f));
+        const TileGrid grid(count, 56.0f, 72.0f);
+        const ImVec2 size(grid.Width(), std::round(grid.Width() * 9.0f / 16.0f));
         for (int index = 0; index < count; ++index) {
-            if (index % columns != 0)
-                ImGui::SameLine(0.0f, spacing);
-            else if (index > 0)
-                ImGui::Dummy(ImVec2(0.0f, spacing - ImGui::GetStyle().ItemSpacing.y));
+            grid.Place(index);
             if (index == 0) {
                 if (BackgroundTile("none", "None", ImTextureID_Invalid, selected.empty(), size)) selected.clear();
                 continue;
@@ -383,18 +505,51 @@ namespace {
         }
     }
 
+    // Undo and redo at the right end of the card's title line, for every change to the crosshair.
+    void HistoryButtons(CrosshairProduct::Profile& profile) {
+        const bool undoKey = CrosshairUi::ShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Z);
+        const bool redoKey = CrosshairUi::ShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Y) || CrosshairUi::ShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
+        constexpr float spacing = 4.0f;
+        const float button = ImGui::GetFrameHeight();
+        const ImVec2 below = ImGui::GetCursorScreenPos();
+        const float titleMiddle = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(below.x + ImGui::GetContentRegionAvail().x - button * 2.0f - spacing, std::floor(titleMiddle - button * 0.5f)));
+        ImGui::BeginDisabled(!CrosshairHistory::CanUndo());
+        if (UiWidgets::IconButton("undo", UiWidgets::Icon::Undo, "Undo (Ctrl+Z)") || undoKey) CrosshairHistory::Undo(profile);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, spacing);
+        ImGui::BeginDisabled(!CrosshairHistory::CanRedo());
+        if (UiWidgets::IconButton("redo", UiWidgets::Icon::Redo, "Redo (Ctrl+Y)") || redoKey) CrosshairHistory::Redo(profile);
+        ImGui::EndDisabled();
+        ImGui::SetCursorScreenPos(below);
+    }
+
     // The preview card: the crosshair over the chosen background, the
-    // backgrounds to choose from, and the share code.
-    void PreviewCard(CrosshairProduct::Profile& profile, std::string& background, const float height) {
+    // backgrounds to choose from, the share code, and the saved crosshairs.
+    // The picture is up to `largest` tall, and down to half of that to keep
+    // the card within `room`. Returns the card's height.
+    float PreviewCard(CrosshairProduct::Configuration& configuration, CrosshairProduct::Profile& profile, const float largest, const float room) {
+        // The card without its picture, as the last frame laid it out.
+        static float rest = 0.0f;
+        const float height = std::round(std::clamp(room - rest, largest * 0.5f, largest));
+        std::string& background = configuration.previewBackground;
         UiWidgets::BeginCard("preview");
+        const float padding = ImGui::GetCursorPosY();
         UiWidgets::SubHeader("Preview");
+        HistoryButtons(profile);
         const ImTextureID texture = background.empty() ? ImTextureID_Invalid : CrosshairBackgrounds::Get(background);
         DrawCrosshairPreview(ImVec2(-1.0f, height), profile, texture);
         BackgroundSelector(background);
         ImGui::Spacing();
         UiWidgets::SubHeader("Share code");
         CodeField(profile);
+        ImGui::Spacing();
+        UiWidgets::SubHeader("Saved");
+        SavedCrosshairs(configuration.saved, profile);
+        const float cardHeight = ImGui::GetCursorPosY() - TileGrid::kSpacing + padding;
         UiWidgets::EndCard();
+        rest = cardHeight - height;
+        return cardHeight;
     }
 
     CrosshairProduct::Profile& SelectedProfile(CrosshairProduct::Configuration& configuration) {
@@ -513,18 +668,24 @@ namespace {
     void RenderSettings(CrosshairProduct::Configuration& configuration, const bool inlinePreview) {
         ProfileSection(configuration);
         auto& profile = SelectedProfile(configuration);
+        CrosshairHistory::Open(g_selectedChampion, profile);
         ImGui::PushID(g_selectedChampion.empty() ? "generalProfile" : g_selectedChampion.c_str());
         if (inlinePreview) {
             ImGui::Spacing();
-            PreviewCard(profile, configuration.previewBackground, 180.0f);
+            PreviewCard(configuration, profile, 180.0f, FLT_MAX);
         }
         UiWidgets::BeginSection("Look");
-        CrosshairStyleSelector(profile.style);
-        ColorControls(profile.color);
+        CrosshairStyleSelector(profile);
+        const bool drawn = profile.style == CrosshairProduct::Style::Drawn;
+        if (!drawn) ColorControls(profile.color);
         UiWidgets::EndSection();
-        ShapeControls(profile);
-        OuterLineControls(profile.outer);
-        DotControls(profile);
+        if (drawn) {
+            CrosshairEditor::Render(g_selectedChampion, profile);
+        } else {
+            ShapeControls(profile);
+            OuterLineControls(profile.outer);
+            DotControls(profile);
+        }
         OutlineControls(profile);
         ImGui::PopID();
         ChargeControls(configuration.charge);
@@ -554,9 +715,12 @@ namespace {
 
         // The card lines up with the first list, then sticks below the top
         // of the page while it scrolls, and stops at the end of the settings.
+        // One that does not fit above the dock sticks by its foot.
         static float previewHeight = 0.0f;
+        const float margin = std::round(ImGui::GetFontSize() * 1.2f);
+        const float room = ImGui::GetWindowHeight() - Metrics::DockHeight - margin * 2.0f;
         const float firstList = start.y + std::round(ImGui::GetFontSize() * 0.7f) + std::round(ImGui::GetFontSize() * 0.86f) + ImGui::GetStyle().ItemSpacing.y * 2.0f;
-        const float stuck = ImGui::GetWindowPos().y + std::round(ImGui::GetFontSize() * 1.2f);
+        const float stuck = ImGui::GetWindowPos().y + margin + (std::min)(room - previewHeight, 0.0f);
         const float top = (std::max)(firstList, (std::min)(stuck, settingsBottom - previewHeight));
         ImGui::SetCursorScreenPos(ImVec2(start.x + available - previewWidth, top));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -564,10 +728,9 @@ namespace {
         ImGui::PopStyleVar();
         auto& profile = SelectedProfile(configuration);
         ImGui::PushID(g_selectedChampion.empty() ? "generalProfile" : g_selectedChampion.c_str());
-        PreviewCard(profile, configuration.previewBackground, std::round(previewWidth * 0.75f));
+        previewHeight = PreviewCard(configuration, profile, std::round(previewWidth * 0.75f), room);
         ImGui::PopID();
         ImGui::EndChild();
-        previewHeight = ImGui::GetItemRectSize().y;
         // The page continues under the settings, not under the card.
         ImGui::SetCursorScreenPos(afterSettings);
     }
@@ -578,6 +741,7 @@ namespace {
         if (!g_selectedChampion.empty() && !configuration.champions.contains(g_selectedChampion)) g_selectedChampion.clear();
         UiWidgets::PageHeader("Crosshair", "Your own crosshair, per champion if you like.", &configuration.enabled);
         RenderLayout(configuration);
+        CrosshairHistory::Keep(SelectedProfile(configuration));
         if (configuration != saved) CrosshairProduct::SetConfiguration(std::move(configuration));
     }
 } // namespace
@@ -590,6 +754,11 @@ namespace CrosshairUi {
         RenderSection();
         ImGui::PopID();
         return ProductExtension::Rendered;
+    }
+
+    bool ShortcutPressed(const ImGuiKeyChord chord) {
+        if (UiWidgets::ReadingForSearch() || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive()) return false;
+        return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyChordPressed(chord);
     }
 
     void __cdecl RenderOverlay(ImGuiContext* context, ImGuiMemAllocFunc allocate, ImGuiMemFreeFunc free, void* userData, bool) {

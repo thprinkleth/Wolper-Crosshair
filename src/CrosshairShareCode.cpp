@@ -2,6 +2,7 @@
 #include "src/Settings/ShareCode.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -37,19 +38,34 @@
 // The axes and rotation fields are retired: exports write their original defaults,
 // imports validate their original ranges then discard them. Style 3 (legacy T)
 // imports as Cross with its top arm disabled.
+//
+// Format 3 body, for the drawn style, as long as its drawing needs:
+//   scale 2 (above 1), smooth edges 1,
+//   outline 1, soft outline 1, outline thickness 6 (tenths above the minimum), outline RGBA 8 each,
+//   mirror 2 (the Mirror value whose copies make up the whole drawing),
+//   reach sideways 6, reach up and down 6, color count 4, RGBA 8 each,
+//   then the squares that are not mirrored copies, row by row from the top left:
+//     1 if the square is the same as its left neighbor; left out when that equals the one above,
+//     otherwise 1 if it is the same as the one above,
+//     otherwise its color, in as many bits as the color count needs (0 for an empty square).
+//   The first square of a row has the one above for a left neighbor, and the rows start below an empty one.
+//   Zero bits fill the last byte.
+// The other styles' settings are left out, so they import at their defaults.
 namespace {
+    using CrosshairProduct::Drawing;
+    using CrosshairProduct::Mirror;
     using CrosshairProduct::Profile;
     using CrosshairProduct::Style;
 
     constexpr std::string_view kPrefix = "WOLPER-";
-    constexpr std::size_t kMaxInputLength = 256;
 
     constexpr std::uint8_t kFormatBasic = 1;
     constexpr std::uint8_t kFormatExtended = 2;
-    constexpr std::uint8_t kNewestFormat = kFormatExtended;
+    constexpr std::uint8_t kFormatDrawn = 3;
+    constexpr std::uint8_t kNewestFormat = kFormatDrawn;
     constexpr std::size_t kBasicBodySize = 10;
     constexpr std::size_t kExtendedBodySize = kBasicBodySize + 23;
-    constexpr int kStyleCount = static_cast<int>(Style::Chevron) + 1;
+    constexpr int kBasicStyleCount = static_cast<int>(Style::Chevron) + 1;
 
     struct TenthsField {
         float Profile::* member;
@@ -68,7 +84,9 @@ namespace {
 
     bool Valid(const Profile& profile) {
         const int style = static_cast<int>(profile.style);
-        if (style < 0 || style >= kStyleCount || style == 3) return false;
+        if (style < 0 || style > static_cast<int>(Style::Drawn) || style == 3) return false;
+        if (profile.style == Style::Drawn && !profile.drawing) return false;
+        if (profile.drawingScale < 1 || profile.drawingScale > Profile::kLargestDrawingScale) return false;
         for (const auto& field : kShapeFields) {
             if (!InRange(profile.*field.member, field.minimum / 10.0f, field.maximum / 10.0f)) return false;
         }
@@ -151,6 +169,11 @@ namespace {
                 arm = Read(1) != 0;
         }
 
+        // True when the read position is in the last byte.
+        bool InLastByte() const {
+            return (m_bits + 7) / 8 == m_size;
+        }
+
         // True when every bit after the read position is zero.
         bool RestIsZero() {
             if (m_bits > m_size * 8) return false;
@@ -199,7 +222,7 @@ namespace {
             channel = static_cast<float>(reader.Read(8)) / 255.0f;
         // Unknown styles and reserved bits come from a newer build that kept
         // this format, so they need an update rather than being damage.
-        if (style >= kStyleCount || !reader.RestIsZero()) return {{}, "This code needs a newer version of Wolper."};
+        if (style >= kBasicStyleCount || !reader.RestIsZero()) return {{}, "This code needs a newer version of Wolper."};
         if (!inRange) return {{}, "The code contains invalid crosshair settings."};
         profile.style = style == 3 ? Style::Cross : static_cast<Style>(style);
         if (style == 3) profile.arms[3] = false;
@@ -268,26 +291,133 @@ namespace {
         if (!inRange || !Valid(profile)) return {{}, "The code contains invalid crosshair settings."};
         return result;
     }
+
+    // Visits the squares that are not mirrored copies, each with its left and upper neighbor.
+    template<typename Visit>
+    void ForEachCodedSquare(const Drawing& drawing, const Mirror mirror, const Drawing::Extent reach, Visit&& visit) {
+        const int top = mirror >= Mirror::Quarters ? 0 : -reach.y;
+        for (int y = top; y <= reach.y; ++y) {
+            const int start = mirror == Mirror::Eighths ? y : (mirror == Mirror::Off ? -reach.x : 0);
+            for (int x = start; x <= reach.x; ++x) {
+                const std::uint8_t above = y > top ? drawing.At(x, y - 1) : 0;
+                const std::uint8_t left = x > start ? drawing.At(x - 1, y) : above;
+                visit(x, y, left, above);
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> EncodeDrawn(const Profile& profile) {
+        const Drawing& drawing = *profile.drawing;
+        BitWriter writer;
+        writer.Write(static_cast<std::uint32_t>(profile.drawingScale - 1), 2);
+        writer.Write(profile.smoothDrawing ? 1 : 0, 1);
+        writer.Write(profile.outline ? 1 : 0, 1);
+        writer.Write(profile.softOutline ? 1 : 0, 1);
+        writer.WriteTenths(profile.outlineThickness, 5, 6);
+        writer.WriteColor(profile.outlineColor);
+
+        const Mirror mirror = drawing.Symmetry();
+        const Drawing::Extent reach = drawing.Reach();
+        writer.Write(static_cast<std::uint32_t>(mirror), 2);
+        writer.Write(static_cast<std::uint32_t>(reach.x), 6);
+        writer.Write(static_cast<std::uint32_t>(reach.y), 6);
+
+        // Only the used colors are written, so squares are numbered anew.
+        const auto used = drawing.UsedColors();
+        const auto colorCount = static_cast<std::uint32_t>(std::count(used.begin(), used.end(), true));
+        std::array<std::uint8_t, Drawing::kColorCount + 1> renumbered{};
+        std::uint8_t next = 1;
+        writer.Write(colorCount, 4);
+        for (std::size_t index = 0; index < used.size(); ++index) {
+            if (!used[index]) continue;
+            renumbered[index + 1] = next++;
+            for (int channel = 0; channel < 4; ++channel)
+                writer.Write(drawing.colors[index] >> (channel * 8) & 0xFFu, 8);
+        }
+
+        const int colorBits = std::bit_width(colorCount);
+        ForEachCodedSquare(drawing, mirror, reach, [&](const int x, const int y, const std::uint8_t left, const std::uint8_t above) {
+            const std::uint8_t square = drawing.At(x, y);
+            if (left != above) {
+                writer.Write(square == left ? 1 : 0, 1);
+                if (square == left) return;
+            }
+            writer.Write(square == above ? 1 : 0, 1);
+            if (square != above) writer.Write(renumbered[square], colorBits);
+        });
+        return writer.Bytes();
+    }
+
+    CrosshairProduct::ShareCode::DecodeResult DecodeDrawn(const std::uint8_t* body, const std::size_t size) {
+        BitReader reader(body, size);
+        Profile profile;
+        bool inRange = true;
+        profile.style = Style::Drawn;
+        profile.drawingScale = static_cast<int>(reader.Read(2)) + 1;
+        profile.smoothDrawing = reader.Read(1) != 0;
+        profile.outline = reader.Read(1) != 0;
+        profile.softOutline = reader.Read(1) != 0;
+        profile.outlineThickness = reader.ReadTenths(5, 40, 6, inRange);
+        reader.ReadColor(profile.outlineColor);
+
+        const auto mirror = static_cast<Mirror>(reader.Read(2));
+        Drawing::Extent reach;
+        reach.x = static_cast<int>(reader.Read(6));
+        reach.y = static_cast<int>(reader.Read(6));
+        inRange = inRange && Drawing::Contains(reach.x, reach.y);
+        Drawing drawing;
+        const std::uint32_t colorCount = reader.Read(4);
+        for (std::uint32_t index = 0; index < colorCount; ++index) {
+            drawing.colors[index] = 0;
+            for (int channel = 0; channel < 4; ++channel)
+                drawing.colors[index] |= reader.Read(8) << (channel * 8);
+        }
+        if (!inRange) return {{}, "The code contains invalid crosshair settings."};
+
+        const int colorBits = std::bit_width(colorCount);
+        ForEachCodedSquare(drawing, mirror, reach, [&](const int x, const int y, const std::uint8_t left, const std::uint8_t above) {
+            std::uint32_t square = left;
+            if (left == above || !reader.Read(1)) square = reader.Read(1) ? above : reader.Read(colorBits);
+            inRange = inRange && square <= colorCount;
+            CrosshairProduct::ForEachMirrored(x, y, mirror, [&](const int copyX, const int copyY) { drawing.Set(copyX, copyY, static_cast<std::uint8_t>(square)); });
+        });
+        if (!reader.InLastByte()) return {{}, "The code is incomplete or contains extra text."};
+        if (!inRange || !reader.RestIsZero()) return {{}, "The code contains invalid crosshair settings."};
+        profile.drawing = CrosshairProduct::SharedDrawing(drawing);
+        return {profile, nullptr};
+    }
+
+    std::vector<std::uint8_t> EncodeBody(const Profile& profile, const std::uint8_t format) {
+        switch (format) {
+            case kFormatDrawn:
+                return EncodeDrawn(profile);
+            case kFormatExtended:
+                return EncodeExtended(profile);
+            default:
+                return EncodeBasic(profile);
+        }
+    }
 } // namespace
 
 namespace CrosshairProduct::ShareCode {
     std::string Encode(const Profile& profile) {
         if (!Valid(profile)) return {};
-        const bool extended = HasExtendedSettings(profile);
-        std::vector<std::uint8_t> body{extended ? kFormatExtended : kFormatBasic};
-        const auto appearance = extended ? EncodeExtended(profile) : EncodeBasic(profile);
+        const std::uint8_t format = profile.style == Style::Drawn ? kFormatDrawn : (HasExtendedSettings(profile) ? kFormatExtended : kFormatBasic);
+        std::vector<std::uint8_t> body{format};
+        const auto appearance = EncodeBody(profile, format);
         body.insert(body.end(), appearance.begin(), appearance.end());
         return ConfigCode::Encode(kPrefix, body);
     }
 
     DecodeResult Decode(std::string_view code) {
-        if (code.size() > kMaxInputLength) return {{}, "This code is too long."};
+        if (code.size() > kMaxLength) return {{}, "This code is too long."};
         if (code.find_first_not_of(" \t\r\n") == std::string_view::npos) return {{}, "Paste a crosshair code to apply it."};
-        auto decoded = ConfigCode::Decode(code, kPrefix, kMaxInputLength, "This is not a Wolper crosshair code.");
+        auto decoded = ConfigCode::Decode(code, kPrefix, kMaxLength, "This is not a Wolper crosshair code.");
         if (!decoded) return {{}, decoded.error};
         const auto format = decoded.bytes[0];
         if (format == kFormatBasic) return DecodeBasic(decoded.bytes.data() + 1, decoded.bytes.size() - 1);
         if (format == kFormatExtended) return DecodeExtended(decoded.bytes.data() + 1, decoded.bytes.size() - 1);
+        if (format == kFormatDrawn) return DecodeDrawn(decoded.bytes.data() + 1, decoded.bytes.size() - 1);
         if (format > kNewestFormat) return {{}, "This code needs a newer version of Wolper."};
         return {{}, "The code appears damaged. Copy it again."};
     }

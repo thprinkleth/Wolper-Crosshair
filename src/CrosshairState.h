@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "Drawing.h"
+
 namespace CrosshairProduct {
     enum class Style : int {
         Cross = 0,
@@ -16,6 +18,7 @@ namespace CrosshairProduct {
         // Value 3 is reserved for legacy T-shape settings and share codes.
         XShape = 4,
         Chevron = 5,
+        Drawn = 6,
     };
 
     struct OuterLines {
@@ -49,6 +52,14 @@ namespace CrosshairProduct {
         std::array<float, 4> dotColor{1.0f, 1.0f, 1.0f, 1.0f};
         bool softOutline = true;
         std::array<float, 4> outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
+        // Always set for the drawn style, and kept while another style is chosen.
+        SharedDrawing drawing;
+        // Screen pixels along each side of a drawn square.
+        int drawingScale = 1;
+        // Rounds off the steps between squares once they are larger than a pixel.
+        bool smoothDrawing = true;
+
+        static constexpr int kLargestDrawingScale = 4;
 
         bool operator==(const Profile&) const = default;
     };
@@ -84,6 +95,8 @@ namespace CrosshairProduct {
         ChargeSettings charge;
         Profile general;
         std::map<std::string, Profile, std::less<>> champions;
+        // Share codes of the crosshairs the player keeps to choose from.
+        std::vector<std::string> saved;
         // Map key shown behind the menu preview; empty for the plain card.
         std::string previewBackground;
 

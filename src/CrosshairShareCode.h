@@ -15,6 +15,9 @@ namespace CrosshairProduct::ShareCode {
         }
     };
 
+    // Room for the longest code: a drawing with a different color in every square.
+    inline constexpr std::size_t kMaxLength = 4096;
+
     // Short, versioned codes that contain only the crosshair's appearance.
     // Shape values are stored in tenths and colors in 8 bits per channel.
     // Current exports round-trip unchanged; legacy profiles normalize retired

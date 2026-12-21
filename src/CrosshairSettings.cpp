@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 #include "ext/json.hpp"
 #include "src/CrosshairState.h"
@@ -7,7 +10,9 @@
 
 namespace {
     using Json = nlohmann::json;
+    using CrosshairProduct::Drawing;
     using CrosshairProduct::Profile;
+    using CrosshairProduct::SharedDrawing;
 
     template<typename T>
     void ReadValue(const Json& object, const char* key, T& value) {
@@ -43,10 +48,51 @@ namespace {
         ReadValue(object, key, arms);
     }
 
+    // A colour as eight hexadecimal digits: red, green, blue, alpha.
+    std::string ColorText(const std::uint32_t color) {
+        char text[9];
+        std::snprintf(text, sizeof(text), "%08lX", _byteswap_ulong(color));
+        return text;
+    }
+
+    void ReadColorText(const std::string& text, std::uint32_t& color) {
+        std::uint32_t value = 0;
+        const char* const end = text.data() + text.size();
+        const auto [last, error] = std::from_chars(text.data(), end, value, 16);
+        if (text.size() == 8 && error == std::errc{} && last == end) color = _byteswap_ulong(value);
+    }
+
+    SharedDrawing LoadDrawing(const Json& object) {
+        const auto entry = object.find("crosshairDrawing");
+        if (entry == object.end() || !entry->is_object()) return {};
+        std::vector<std::string> rows;
+        std::vector<std::string> colors;
+        ReadValue(*entry, "rows", rows);
+        ReadValue(*entry, "colors", colors);
+        const std::vector<std::string_view> rowViews(rows.begin(), rows.end());
+        auto drawing = Drawing::FromRows(rowViews);
+        if (!drawing) return {};
+        for (std::size_t index = 0; index < (std::min)(colors.size(), drawing->colors.size()); ++index)
+            ReadColorText(colors[index], drawing->colors[index]);
+        return SharedDrawing(*drawing);
+    }
+
+    Json SaveDrawing(const Drawing& drawing) {
+        Json colors = Json::array();
+        for (const std::uint32_t color : drawing.colors)
+            colors.push_back(ColorText(color));
+        return {{"rows", drawing.ToRows()}, {"colors", std::move(colors)}};
+    }
+
     void LoadProfile(const Json& object, Profile& profile) {
+        profile.drawing = LoadDrawing(object);
+        ReadValue(object, "crosshairDrawingScale", profile.drawingScale);
+        profile.drawingScale = std::clamp(profile.drawingScale, 1, Profile::kLargestDrawingScale);
+        ReadValue(object, "crosshairSmoothDrawing", profile.smoothDrawing);
         int style = static_cast<int>(profile.style);
         ReadValue(object, "crosshairStyle", style);
-        profile.style = style == 3 ? CrosshairProduct::Style::Cross : static_cast<CrosshairProduct::Style>(std::clamp(style, 0, 5));
+        profile.style = style == 3 ? CrosshairProduct::Style::Cross : static_cast<CrosshairProduct::Style>(std::clamp(style, 0, 6));
+        if (profile.style == CrosshairProduct::Style::Drawn && !profile.drawing) profile.style = CrosshairProduct::Style::Cross;
         ReadFloat(object, "crosshairSize", profile.size, 1.0f, 30.0f);
         ReadFloat(object, "crosshairGap", profile.gap, 0.0f, 20.0f);
         ReadFloat(object, "crosshairThickness", profile.thickness, 1.0f, 8.0f);
@@ -99,6 +145,12 @@ namespace {
         object["crosshairDotColor"] = profile.dotColor;
         object["crosshairSoftOutline"] = profile.softOutline;
         object["crosshairOutlineColor"] = profile.outlineColor;
+        object["crosshairDrawingScale"] = profile.drawingScale;
+        object["crosshairSmoothDrawing"] = profile.smoothDrawing;
+        if (profile.drawing)
+            object["crosshairDrawing"] = SaveDrawing(*profile.drawing);
+        else
+            object.erase("crosshairDrawing");
     }
 
     void Reset() {
@@ -118,6 +170,7 @@ namespace {
         ReadValue(features, "crosshairChargeCustomColor", configuration.charge.customColor);
         ReadColor(features, "crosshairChargeColor", configuration.charge.color);
         ReadValue(features, "crosshairPreviewBackground", configuration.previewBackground);
+        ReadValue(features, "crosshairSaved", configuration.saved);
         // Existing flat settings remain the general profile, so older files need no migration.
         LoadProfile(features, configuration.general);
         const auto profiles = features.find("crosshairChampions");
@@ -142,6 +195,7 @@ namespace {
         features["crosshairChargeCustomColor"] = configuration.charge.customColor;
         features["crosshairChargeColor"] = configuration.charge.color;
         features["crosshairPreviewBackground"] = configuration.previewBackground;
+        features["crosshairSaved"] = configuration.saved;
         SaveProfile(features, configuration.general);
         Json profiles = Json::object();
         for (const auto& [champion, profile] : configuration.champions) {

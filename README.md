@@ -1,12 +1,35 @@
 # Crosshair
 
-Build a crosshair from five shapes, an optional outer-line layer and a center dot.
+Build a crosshair from five shapes, an optional outer-line layer and a center dot,
+or draw your own.
 Adjust length, gap and thickness, and toggle individual Cross or X arms. Turn off
 the top Cross arm to make a T shape. Outer lines have their own length, gap,
 thickness, arm toggles, color and opacity. The dot can be round or square and use its own
 color and opacity. Outlines offer color, opacity, thickness and soft edges.
 Edges are anti-aliased in both the preview and overlay.
 The live menu preview reflects the selected profile as you edit it.
+
+The pencil, the last of the shapes, opens a sheet of 65 by 65 squares whose
+middle square sits on the middle of the screen. The first drawing starts as the
+crosshair it replaces, and six plain ones are there to start from. Draw with the
+pencil, line, box, circle and fill in up to 15 colors, each with its own opacity.
+Shift keeps a line straight and a box square, the right mouse button erases with
+any tool, and the move tool shifts the whole drawing. **Mirror** repeats every
+stroke 2, 4 or 8 ways around the middle, and Ctrl with the mouse wheel zooms the
+sheet. **Paste picture** (Ctrl+V) turns a copied picture or picture file into a
+drawing: a plain background is removed and its colors are merged until they fit.
+
+**Size in game** makes each square 1 to 4 screen pixels wide, whatever the
+interface size. From 2x up, smooth edges round off the steps between squares;
+straight edges stay sharp. The outline settings apply to drawings too. The other
+shapes keep their settings while a drawing is chosen, and the drawing is kept
+while another shape is.
+
+Undo and redo at the top of the preview (Ctrl+Z, Ctrl+Y) step through the last 100
+changes to the selected profile. **Saved**, under the share code, keeps up to 23
+crosshairs of any shape. The plus tile saves the one being edited, a click on a
+tile applies it to the selected profile, and while a saved one is applied the last
+tile takes it off the list.
 
 Default is the fallback crosshair for every champion. Existing saved crosshair
 settings remain Default; the settings file still stores it as `general`. The
@@ -33,9 +56,12 @@ settings are discarded when importing old profiles or codes.
 Profiles using only the original controls use the 24-character format 1.
 Changing any added setting uses the 53-character format 2, which preserves all
 current shape, outer-line, arm, dot and outline settings.
+Drawings use format 3, which holds the drawing with its colors, size, edges and outline.
+Its length depends on the drawing: about 30 to 50 characters for a mirrored
+crosshair, a few hundred for a pasted picture, and never more than 4,096.
 Shape values are stored in tenths, colors in 8 bits per channel.
 Inside is a 16-bit checksum, a format byte, and the packed settings. Older builds
-need an update to read format 2. Unknown formats ask for an update, and malformed
+need an update to read formats 2 and 3. Unknown formats ask for an update, and malformed
 codes leave the selected profile unchanged. The layout is documented in
 `src/CrosshairShareCode.cpp`; never change a shipped format, add a new one.
 

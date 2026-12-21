@@ -1,7 +1,13 @@
 set(WOLPER_CROSSHAIR_SOURCES
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/Features/CrosshairDrawing.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/Features/CrosshairOverlay.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/Features/DrawingOverlay.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/ClipboardPicture.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/Drawing.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/DrawingTemplates.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairBackgrounds.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairEditor.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairHistory.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairState.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairShareCode.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/crosshair/src/CrosshairProductExtension.cpp"
