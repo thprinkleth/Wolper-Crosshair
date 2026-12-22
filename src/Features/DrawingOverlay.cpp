@@ -162,7 +162,8 @@ namespace {
     Picture MakePicture(const Look& look) {
         const Drawing& drawing = *look.drawing;
         const Drawing::Extent reach = drawing.Reach();
-        const int margin = look.outline ? static_cast<int>(std::ceil(look.outlineThickness)) : 0;
+        // The empty pixel around the outline lets it fade out where the canvas enlarges it.
+        const int margin = look.outline ? static_cast<int>(std::ceil(look.outlineThickness)) + 1 : 0;
         Picture picture;
         picture.look = look;
         picture.middleX = reach.x * look.scale + margin;

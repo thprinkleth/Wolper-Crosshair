@@ -27,17 +27,11 @@ void DrawCrosshair() {
     DrawConfiguredCrosshair(draw, center, active.profile);
 }
 
-void DrawCrosshairPreview(const ImVec2& requestedSize, const CrosshairProduct::Profile& profile, const ImTextureID background) {
-    const ImVec2 size(requestedSize.x > 0.0f ? requestedSize.x : ImGui::GetContentRegionAvail().x, requestedSize.y);
-    ImGui::InvisibleButton("##crosshairPreview", size);
-
-    const ImVec2 minimum = ImGui::GetItemRectMin();
-    const ImVec2 maximum = ImGui::GetItemRectMax();
+void DrawCrosshairPreview(ImDrawList* draw, const ImVec2& minimum, const ImVec2& maximum, const CrosshairProduct::Profile& profile, const ImTextureID background) {
     const ImVec2 center((minimum.x + maximum.x) * 0.5f, (minimum.y + maximum.y) * 0.5f);
-    ImDrawList* draw = ImGui::GetWindowDrawList();
     const float alpha = ImGui::GetStyle().Alpha;
     constexpr float rounding = OverlayMenuTheme::Metrics::ControlRounding + 1.0f;
-    draw->AddRectFilled(minimum, maximum, UiColor::ScaleAlpha(OverlayMenuTheme::Palette::WindowBg, alpha), rounding);
+    draw->AddRectFilled(minimum, maximum, UiColor::ScaleAlpha(OverlayMenuTheme::Palette::BoxBg, alpha), rounding);
     if (background) {
         // Crop the 16:9 image around its center so it covers the preview without stretching.
         constexpr float kImageAspect = 16.0f / 9.0f;
