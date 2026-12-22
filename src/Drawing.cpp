@@ -10,6 +10,17 @@ namespace {
         return red | green << 8 | blue << 16 | 0xFF000000u;
     }
 
+    // The same colour but for its opacity.
+    constexpr bool SameHue(const std::uint32_t first, const std::uint32_t second) {
+        return (first & 0xFFFFFFu) == (second & 0xFFFFFFu);
+    }
+
+    // `color` with the share of its opacity that `edge` has of `whole`.
+    constexpr std::uint32_t SoftEdge(const std::uint32_t color, const std::uint32_t edge, const std::uint32_t whole) {
+        const std::uint32_t opacity = ((color >> 24) * (edge >> 24) + (whole >> 24) / 2) / (whole >> 24);
+        return (color & 0xFFFFFFu) | opacity << 24;
+    }
+
     constexpr std::size_t Index(const int x, const int y) {
         return static_cast<std::size_t>((y + Drawing::kReach) * Drawing::kSide + x + Drawing::kReach);
     }
@@ -70,12 +81,17 @@ namespace CrosshairProduct {
         return used;
     }
 
-    std::uint32_t Drawing::MainColor() const {
-        std::array<int, kColorCount + 1> counts{};
-        for (const std::uint8_t square : squares)
-            ++counts[square];
-        const auto most = std::max_element(counts.begin() + 1, counts.end());
-        return *most > 0 ? colors[static_cast<std::size_t>(most - counts.begin() - 1)] : Rgb(255, 255, 255);
+    int Drawing::MainColorIndex() const {
+        std::array<std::uint32_t, kColorCount> weights{};
+        for (const std::uint8_t square : squares) {
+            if (square) weights[square - 1] += colors[square - 1] >> 24;
+        }
+        int main = static_cast<int>(std::max_element(weights.begin(), weights.end()) - weights.begin());
+        // Soft edges are the same colour with less opacity, and there can be more of them than of the colour itself.
+        for (int index = 0; index < kColorCount; ++index) {
+            if (weights[index] > 0 && SameHue(colors[index], colors[main]) && colors[index] > colors[main]) main = index;
+        }
+        return main;
     }
 
     std::uint8_t Drawing::SquareFor(const std::uint32_t color) {
@@ -88,6 +104,38 @@ namespace CrosshairProduct {
             return static_cast<std::uint8_t>(index + 1);
         }
         return 1;
+    }
+
+    void Drawing::ChangeColor(const int index, const std::uint32_t color) {
+        const std::uint32_t old = colors[index];
+        for (std::uint32_t& other : colors) {
+            if (SameHue(other, old) && other < old) other = SoftEdge(color, other, old);
+        }
+        colors[index] = color;
+    }
+
+    void Drawing::ColorEverything(const int index) {
+        const Drawing before = *this;
+        const auto used = before.UsedColors();
+        const auto whole = [&](const std::uint32_t color) {
+            std::uint32_t strongest = color;
+            for (int other = 0; other < kColorCount; ++other) {
+                if (used[other] && SameHue(before.colors[other], color)) strongest = (std::max)(strongest, before.colors[other]);
+            }
+            return strongest;
+        };
+        squares = {};
+        // Whole squares first, so that no soft edge takes the place of the chosen colour.
+        for (const bool soft : {false, true}) {
+            for (int other = 0; other < kColorCount; ++other) {
+                const std::uint32_t color = before.colors[other];
+                if (!used[other] || (whole(color) != color) != soft) continue;
+                const std::uint8_t square = soft ? SquareFor(SoftEdge(before.colors[index], color, whole(color))) : static_cast<std::uint8_t>(index + 1);
+                for (std::size_t place = 0; place < squares.size(); ++place) {
+                    if (before.squares[place] == other + 1) squares[place] = square;
+                }
+            }
+        }
     }
 
     std::optional<Drawing> Drawing::FromRows(const std::span<const std::string_view> rows) {

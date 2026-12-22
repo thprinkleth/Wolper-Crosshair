@@ -1,79 +1,105 @@
 # Crosshair
 
-Build a crosshair from five shapes, an optional outer-line layer and a center dot,
-or draw your own.
-Adjust length, gap and thickness, and toggle individual Cross or X arms. Turn off
-the top Cross arm to make a T shape. Outer lines have their own length, gap,
-thickness, arm toggles, color and opacity. The dot can be round or square and use its own
-color and opacity. Outlines offer color, opacity, thickness and soft edges.
-Edges are anti-aliased in both the preview and overlay.
-The live menu preview reflects the selected profile as you edit it.
+Draw your crosshair on a canvas. A preset puts a plain crosshair on it, sliders
+change its measures, and everything else is drawn, square by square.
 
-The pencil, the last of the shapes, opens a sheet of 65 by 65 squares whose
-middle square sits on the middle of the screen. The first drawing starts as the
-crosshair it replaces, and six plain ones are there to start from. Draw with the
-pencil, line, box, circle and fill in up to 15 colors, each with its own opacity.
-Shift keeps a line straight and a box square, the right mouse button erases with
-any tool, and the move tool shifts the whole drawing. **Mirror** repeats every
-stroke 2, 4 or 8 ways around the middle, and Ctrl with the mouse wheel zooms the
-sheet. **Paste picture** (Ctrl+V) turns a copied picture or picture file into a
-drawing: a plain background is removed and its colors are merged until they fit.
+## The canvas
 
-**Size in game** makes each square 1 to 4 screen pixels wide, whatever the
-interface size. From 2x up, smooth edges round off the steps between squares;
-straight edges stay sharp. The outline settings apply to drawings too. The other
-shapes keep their settings while a drawing is chosen, and the drawing is kept
-while another shape is.
+The canvas has 65 by 65 squares, and its middle square sits on the middle of the
+screen. It always shows the crosshair as it is in game, with its outline, and the
+picture beside it shows the crosshair in its real size over a map.
 
-Undo and redo at the top of the preview (Ctrl+Z, Ctrl+Y) step through the last 100
-changes to the selected profile. **Saved**, under the share code, keeps up to 23
-crosshairs of any shape. The plus tile saves the one being edited, a click on a
-tile applies it to the selected profile, and while a saved one is applied the last
-tile takes it off the list.
+**Presets** holds ten plain crosshairs: cross, T, double cross, X, dot, circle,
+brackets, corners, arrow and chevron. A click replaces what is on the canvas and
+keeps the chosen color. **Save as preset** adds the crosshair on the canvas to the
+row, up to 23 of them. While one of those is on the canvas the button takes it off
+the row again, and it stays on the canvas.
 
-Default is the fallback crosshair for every champion. Existing saved crosshair
-settings remain Default; the settings file still stores it as `general`. The
-profile dropdown on the **Style** line lists Default, your champion profiles, and
-every other champion under **Add champion**. Selecting one of those creates an
-independent copy of Default. Hovering a champion profile shows a delete button
-that returns that champion to Default. **Reset to Default** appears beside the
-**Style** label while the selected champion differs from Default.
+**Shape** has the length (or radius), gap, thickness and center dot of the preset
+on the canvas, in squares. The page reads them off the drawing, so they also work
+for a plain crosshair that was drawn by hand, pasted as a code or brought back by
+undo. They rest while the canvas shows anything else.
 
-The code field under the preview always shows the selected profile's code. Paste
-a valid code into it to apply it to that profile immediately. A code shares the
-complete style, shape and color, so it can be used for Default or any champion.
-It does not change the overlay toggle or any other profile. Damaged or
-unsupported codes show an inline error and change nothing; leaving the field
-restores the current code.
+Every tool has a key, shown beside it:
+
+| Key | Does |
+| --- | --- |
+| 1 to 8 | Draw, erase, line, box, circle, fill, pick color, move |
+| Ctrl+Z, Ctrl+Y | Undo and redo, for the last 100 changes of any kind |
+| Ctrl+V | Paste picture: a copied picture or picture file becomes a drawing |
+| Del | Clear the canvas |
+| Left mouse button | The chosen tool |
+| Right mouse button | Erase, with any tool |
+| Mouse wheel | Zoom |
+| Middle mouse button, held | Moves the view while zoomed in |
+| Shift | Keeps a line straight and a box square |
+
+The page takes these keys while it is open and no text is typed, and the game does
+not see them. Every other key is still the game's.
+
+**Mirror** repeats every stroke 2, 4 or 8 ways around the middle. There are 15
+colors, each with its own opacity. **Edit color** changes the chosen one and
+everything drawn in it, **Color all** gives the whole crosshair the chosen one.
+Fill recolors a drawn part or fills a closed area, and leaves the open space around
+the crosshair alone. Pasting a picture removes a plain background and merges its
+colors until they fit.
+
+## In game
+
+**Size** makes each square 1 to 4 screen pixels wide, whatever the interface size.
+From 2x up, smooth edges round off the steps between squares; straight edges stay
+sharp. The outline has a soft or solid style, a thickness, a color and an opacity.
+
+The charge ring shows the shrinking ring while charging shots on Sha Lin, Atlas and
+Imani's fire stance. It is one setting for every crosshair.
+
+## Champions
+
+Default is the crosshair for every champion without one of their own. The button
+beside **Crosshair for** lists Default, the champions that have their own, and
+every other champion under **Add a champion**; choosing one of those starts it as a
+copy of Default. Hovering a champion shows a delete button that returns them to
+Default, and **Reset to Default** appears while the chosen champion's crosshair
+differs from it. The crosshair switches with your champion in a match. Settings
+save when the menu closes.
+
+## Crosshairs from earlier versions
+
+Earlier versions built crosshairs from lines, a circle and a dot in any fraction of
+a pixel. Such a crosshair stays exactly as it is, in game and in its share code,
+until something is changed. The canvas shows it as the squares it covers, with
+partly covered ones see-through, and the first change goes on from those.
+
+## Share codes
+
+The code field always shows the code of the crosshair on the canvas. Paste a valid
+code into it to use that crosshair. A code holds the whole look and no other
+setting, so it can be used for Default or any champion. Damaged or unsupported
+codes show an error and change nothing.
 
 Codes are written without separators using letters, digits and
 `!#$%&()+,./;<=>?@[]^{}`. Quotes, backslash, `-` and the characters chat apps
 turn into formatting or emoji are left out. Earlier builds wrote dash-separated
-base58 codes such as `WOLPER-439AJ4-x4LE5p-45PZcb`; those still work, but earlier
-builds cannot read the new codes. Legacy T shapes
-become Cross with the top arm disabled. Retired rotation and separate-axis
-settings are discarded when importing old profiles or codes.
-Profiles using only the original controls use the 24-character format 1.
-Changing any added setting uses the 53-character format 2, which preserves all
-current shape, outer-line, arm, dot and outline settings.
-Drawings use format 3, which holds the drawing with its colors, size, edges and outline.
-Its length depends on the drawing: about 30 to 50 characters for a mirrored
-crosshair, a few hundred for a pasted picture, and never more than 4,096.
-Shape values are stored in tenths, colors in 8 bits per channel.
+base58 codes such as `WOLPER-439AJ4-x4LE5p-45PZcb`; those still work.
+
+Drawings use format 3, which holds the drawing with its colors, size, edges and
+outline. Its length depends on the drawing: about 30 to 50 characters for a
+mirrored crosshair, a few hundred for a pasted picture, and never more than 4,096.
+Crosshairs from earlier versions use the 24-character format 1, or the 53-character
+format 2 once one of the settings added after it was changed. In those, legacy T
+shapes become a cross with the top arm disabled, and retired rotation and
+separate-axis settings are discarded.
+
 Inside is a 16-bit checksum, a format byte, and the packed settings. Older builds
-need an update to read formats 2 and 3. Unknown formats ask for an update, and malformed
-codes leave the selected profile unchanged. The layout is documented in
+need an update to read formats 2 and 3. The layout is documented in
 `src/CrosshairShareCode.cpp`; never change a shipped format, add a new one.
 
-The crosshair switches automatically with your local champion. Editing another
-profile only changes the menu preview. The page toggle enables or disables the
-whole overlay, and profiles can be edited while it is disabled. Settings save
-when the menu closes. Champion portraits are read from the game's own UI
-package (`GameUI_SF.upk`) in your Paladins installation.
+## About
 
-Crosshair is a product of [Wolper](https://github.com/thprinkleth/Wolper), at
-`runtime/products/crosshair` there. Its settings are kept in
-`%APPDATA%\Wolper\crosshair.json`.
+Champion portraits are read from the game's own UI package (`GameUI_SF.upk`) in
+your Paladins installation. Crosshair is a product of
+[Wolper](https://github.com/thprinkleth/Wolper), at `runtime/products/crosshair`
+there. Its settings are kept in `%APPDATA%\Wolper\crosshair.json`.
 
 ## License
 

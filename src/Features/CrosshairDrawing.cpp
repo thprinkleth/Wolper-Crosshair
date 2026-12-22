@@ -130,28 +130,60 @@ namespace {
         constexpr float edge = 0.01f;
         return along > -edge && along < length - edge && std::fabs(across) < segment.thickness * 0.5f - edge;
     }
+
+    // How far the shapes go from the middle.
+    float Reach(const Shapes& shapes) {
+        float reach = shapes.dot ? shapes.dotRadius : 1.0f;
+        if (shapes.circle) reach = (std::max)(reach, shapes.circleRadius + shapes.circleThickness * 0.5f);
+        for (int index = 0; index < shapes.segmentCount; ++index)
+            reach = (std::max)(reach, std::hypot(shapes.segments[index].to.x, shapes.segments[index].to.y));
+        return reach;
+    }
 } // namespace
 
-CrosshairProduct::Drawing DrawingFromShapes(const CrosshairProduct::Profile& profile) {
+CrosshairProduct::Profile DrawnProfile(const CrosshairProduct::Profile& profile, const float interfaceScale) {
     using CrosshairProduct::Drawing;
+    using CrosshairProduct::Profile;
     const Shapes shapes = BuildShapes(profile);
+    const float reach = Reach(shapes) * interfaceScale;
+    Profile drawn = profile;
+    drawn.style = CrosshairProduct::Style::Drawn;
+    drawn.smoothDrawing = false;
+    drawn.drawingScale = std::clamp(static_cast<int>(std::ceil(reach / static_cast<float>(Drawing::kReach))), 1, Profile::kLargestDrawingScale);
+
+    // A square the shapes only partly cover gets their colour with less opacity, in quarters, so the crosshair keeps
+    // its soft edges.
+    constexpr int kSamples = 4;
+    constexpr int kLevels = 4;
+    const float side = static_cast<float>(drawn.drawingScale) / interfaceScale;
+    const int farthest = (std::min)(static_cast<int>(std::ceil(reach / static_cast<float>(drawn.drawingScale))) + 1, Drawing::kReach);
     Drawing drawing;
-    // Parts land on the sheet in the order they are drawn, so a later one covers an earlier one.
+    std::array<std::uint8_t, Drawing::kSide * Drawing::kSide> covered{};
+    // Parts land on the canvas in the order they are drawn, so a later one covers an earlier one.
     const auto fill = [&](const ImVec4& color, const auto& covers) {
-        std::uint8_t square = 0;
-        for (int y = -Drawing::kReach; y <= Drawing::kReach; ++y) {
-            for (int x = -Drawing::kReach; x <= Drawing::kReach; ++x) {
-                if (!covers(ImVec2(static_cast<float>(x), static_cast<float>(y)))) continue;
-                if (!square) square = drawing.SquareFor(ImGui::ColorConvertFloat4ToU32(color));
-                drawing.Set(x, y, square);
+        std::array<std::uint8_t, kLevels + 1> squares{};
+        for (int y = -farthest; y <= farthest; ++y) {
+            for (int x = -farthest; x <= farthest; ++x) {
+                int hits = 0;
+                for (int sample = 0; sample < kSamples * kSamples; ++sample) {
+                    const auto along = [&](const int square, const int step) { return (static_cast<float>(square) - 0.5f + (static_cast<float>(step) + 0.5f) / kSamples) * side; };
+                    if (covers(ImVec2(along(x, sample % kSamples), along(y, sample / kSamples)))) ++hits;
+                }
+                const int level = (hits * kLevels + kSamples * kSamples / 2) / (kSamples * kSamples);
+                std::uint8_t& before = covered[static_cast<std::size_t>((y + Drawing::kReach) * Drawing::kSide + x + Drawing::kReach)];
+                if (level == 0 || level < before) continue;
+                before = static_cast<std::uint8_t>(level);
+                if (!squares[level]) squares[level] = drawing.SquareFor(ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, color.w * static_cast<float>(level) / kLevels)));
+                drawing.Set(x, y, squares[level]);
             }
         }
     };
     for (int index = 0; index < shapes.segmentCount; ++index)
         fill(shapes.segments[index].color, [&](const ImVec2 point) { return SegmentCovers(shapes.segments[index], point); });
-    if (shapes.circle) fill(shapes.circleColor, [&](const ImVec2 point) { return std::fabs(std::hypot(point.x, point.y) - shapes.circleRadius) < (std::max)(shapes.circleThickness, 1.0f) * 0.5f; });
+    if (shapes.circle) fill(shapes.circleColor, [&](const ImVec2 point) { return std::fabs(std::hypot(point.x, point.y) - shapes.circleRadius) < shapes.circleThickness * 0.5f; });
     if (shapes.dot) fill(shapes.dotColor, [&](const ImVec2 point) { return (profile.squareDot ? (std::max)(std::fabs(point.x), std::fabs(point.y)) : std::hypot(point.x, point.y)) < shapes.dotRadius; });
-    return drawing;
+    drawn.drawing = CrosshairProduct::SharedDrawing(drawing);
+    return drawn;
 }
 
 void DrawConfiguredCrosshair(ImDrawList* draw, const ImVec2& center, const CrosshairProduct::Profile& profile) {
@@ -191,14 +223,8 @@ void DrawCrosshairIcon(ImDrawList* draw, const ImVec2& center, const float room,
         DrawDrawingIcon(draw, center, room, profile.drawing, profile.smoothDrawing);
         return;
     }
-    const Shapes shapes = BuildShapes(profile);
-    float reach = shapes.dot ? shapes.dotRadius : 1.0f;
-    if (shapes.circle) reach = (std::max)(reach, shapes.circleRadius + shapes.circleThickness * 0.5f);
-    for (int index = 0; index < shapes.segmentCount; ++index)
-        reach = (std::max)(reach, std::hypot(shapes.segments[index].to.x, shapes.segments[index].to.y));
-
     CrosshairProduct::Profile icon = profile;
-    const float shrink = (std::min)(room / reach, 1.0f);
+    const float shrink = (std::min)(room / Reach(BuildShapes(profile)), 1.0f);
     for (float* const length : {&icon.size, &icon.gap, &icon.thickness, &icon.dotSize, &icon.outlineThickness, &icon.outer.size, &icon.outer.gap, &icon.outer.thickness})
         *length *= shrink;
     DrawConfiguredCrosshair(draw, center, icon);
@@ -234,7 +260,7 @@ void DrawChargeIndicator(ImDrawList* draw, const ImVec2& center, const float dis
     if (settings.customColor) {
         tint = Color(settings.color);
     } else if (profile.style == CrosshairProduct::Style::Drawn && profile.drawing) {
-        tint = ImGui::ColorConvertU32ToFloat4(profile.drawing->MainColor());
+        tint = ImGui::ColorConvertU32ToFloat4(profile.drawing->colors[profile.drawing->MainColorIndex()]);
     }
     tint.w *= fade * (charge.releasing ? 0.75f : 1.0f);
     if (tint.w <= 0.001f) return;

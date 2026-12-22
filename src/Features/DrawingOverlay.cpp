@@ -22,9 +22,15 @@ namespace {
         bool softOutline = false;
         float outlineThickness = 0.0f;
         std::array<float, 4> outlineColor{};
+        // Leaves out the drawing itself.
+        bool outlineOnly = false;
 
         bool operator==(const Look&) const = default;
     };
+
+    Look LookOf(const CrosshairProduct::Profile& profile) {
+        return {profile.drawing, profile.drawingScale, profile.smoothDrawing, profile.outline, profile.softOutline, profile.outlineThickness, profile.outlineColor};
+    }
 
     struct Picture {
         Look look;
@@ -46,10 +52,20 @@ namespace {
         float coverage = 0.0f;
     };
 
+    // A square beside one of the same colour with more opacity is a soft edge of that one: it covers part of its pixels,
+    // and the outline goes on in the rest.
     Sample SampleSharp(const Drawing& drawing, const int x, const int y) {
+        constexpr std::uint32_t kHue = ~IM_COL32_A_MASK;
         const std::uint8_t square = drawing.At(x, y);
         if (!square) return {};
-        return {ImGui::ColorConvertU32ToFloat4(drawing.colors[square - 1]), 1.0f};
+        const std::uint32_t color = drawing.colors[square - 1];
+        std::uint32_t strongest = color;
+        for (int index = 0; index < 9; ++index) {
+            const std::uint8_t neighbor = drawing.At(x + index % 3 - 1, y + index / 3 - 1);
+            if (neighbor && (drawing.colors[neighbor - 1] & kHue) == (color & kHue)) strongest = (std::max)(strongest, drawing.colors[neighbor - 1]);
+        }
+        const float opacity = static_cast<float>(color >> IM_COL32_A_SHIFT);
+        return {ImGui::ColorConvertU32ToFloat4(strongest), opacity / (std::max)(static_cast<float>(strongest >> IM_COL32_A_SHIFT), 1.0f)};
     }
 
     // The drawing with its steps rounded off, at a point in squares from the middle of the middle square. The four
@@ -109,8 +125,11 @@ namespace {
         const float farthest = std::ceil(look.outlineThickness);
         std::vector<Nearest> nearest(samples.size());
         for (std::size_t index = 0; index < samples.size(); ++index) {
-            const bool drawn = samples[index].coverage >= 0.5f && samples[index].color.w > 0.0f;
-            nearest[index] = {drawn ? 0.0f : farthest + 1.0f, samples[index].color.w};
+            const float coverage = samples[index].coverage;
+            const bool drawn = (look.smooth ? coverage >= 0.5f : coverage > 0.0f) && samples[index].color.w > 0.0f;
+            // The outline of a soft edge starts inside its pixels, where the edge ends.
+            const float edge = look.smooth ? 0.0f : 1.0f - coverage;
+            nearest[index] = {drawn ? edge : farthest + 1.0f, samples[index].color.w};
         }
         const float diagonal = look.smooth ? std::sqrt(2.0f) : 1.0f;
         const auto sweep = [&](const int direction) {
@@ -135,7 +154,7 @@ namespace {
 
         std::vector<float> result(samples.size(), 0.0f);
         for (std::size_t index = 0; index < samples.size(); ++index) {
-            if (nearest[index].distance <= farthest) result[index] = look.outlineColor[3] * nearest[index].opacity * OutlineCoverage(look, (std::max)(nearest[index].distance, 1.0f));
+            if (nearest[index].distance <= (look.smooth ? farthest : farthest + 0.99f)) result[index] = look.outlineColor[3] * nearest[index].opacity * OutlineCoverage(look, (std::max)(nearest[index].distance, 1.0f));
         }
         return result;
     }
@@ -169,7 +188,7 @@ namespace {
         for (std::size_t index = 0; index < samples.size(); ++index) {
             const Sample& sample = samples[index];
             // The outline fills what the drawing leaves of a pixel, so it never shows through a see-through colour.
-            const float drawn = sample.color.w * sample.coverage;
+            const float drawn = look.outlineOnly ? 0.0f : sample.color.w * sample.coverage;
             const float around = outline[index] * (1.0f - sample.coverage);
             const float alpha = drawn + around;
             if (alpha <= 0.0f) continue;
@@ -201,7 +220,7 @@ namespace {
 
 void DrawDrawing(ImDrawList* draw, const ImVec2& center, const CrosshairProduct::Profile& profile) {
     if (!profile.drawing) return;
-    const Picture& picture = PictureFor({profile.drawing, profile.drawingScale, profile.smoothDrawing, profile.outline, profile.softOutline, profile.outlineThickness, profile.outlineColor});
+    const Picture& picture = PictureFor(LookOf(profile));
     if (!picture.texture) return;
 
     // Squares are whole screen pixels at every interface size, so they stay sharp. The small bias keeps the rounding
@@ -212,6 +231,18 @@ void DrawDrawing(ImDrawList* draw, const ImVec2& center, const CrosshairProduct:
     const ImVec2 minimum((middle.x - static_cast<float>(picture.middleX)) / interfaceScale, (middle.y - static_cast<float>(picture.middleY)) / interfaceScale);
     const ImVec2 maximum(minimum.x + static_cast<float>(picture.width) / interfaceScale, minimum.y + static_cast<float>(picture.height) / interfaceScale);
     draw->AddImage(ImTextureRef(picture.texture.Id()), minimum, maximum);
+}
+
+void DrawDrawingOutline(ImDrawList* draw, const ImVec2& middle, const float square, const CrosshairProduct::Profile& profile) {
+    if (!profile.drawing || !profile.outline) return;
+    Look look = LookOf(profile);
+    look.outlineOnly = true;
+    const Picture& picture = PictureFor(look);
+    if (!picture.texture) return;
+
+    const float pixel = square / static_cast<float>(profile.drawingScale);
+    const ImVec2 minimum(middle.x - static_cast<float>(picture.middleX) * pixel, middle.y - static_cast<float>(picture.middleY) * pixel);
+    draw->AddImage(ImTextureRef(picture.texture.Id()), minimum, ImVec2(minimum.x + static_cast<float>(picture.width) * pixel, minimum.y + static_cast<float>(picture.height) * pixel), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), ImGui::GetColorU32(IM_COL32_WHITE));
 }
 
 void DrawDrawingIcon(ImDrawList* draw, const ImVec2& center, const float room, const CrosshairProduct::SharedDrawing& drawing, const bool smooth) {

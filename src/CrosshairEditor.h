@@ -1,19 +1,27 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
-#include "ext/imgui/imgui.h"
+#include "CrosshairState.h"
 
-namespace CrosshairProduct {
-    struct Profile;
-    struct SharedDrawing;
-} // namespace CrosshairProduct
-
+// The canvas: the crosshair in squares, with its tools, colours and keys. Presentation thread.
 namespace CrosshairEditor {
-    // The section for the drawn style: the sheet with its tools and colours. The general profile has no `champion`.
-    void Render(const std::string& champion, CrosshairProduct::Profile& profile);
-    // Call after replacing the edited drawing. Sets the zoom to show all of it, and the mirror to go on as it was
-    // drawn.
+    // One frame's changes to a crosshair.
+    struct Edit {
+        // In squares, whatever style the crosshair is stored in. Change it in place.
+        CrosshairProduct::Profile profile;
+        // Another crosshair to put in its place once the page is drawn.
+        std::optional<CrosshairProduct::Profile> replacement;
+    };
+
+    // The card with the canvas, at most `room` tall unless its tools need more. The general profile has no `champion`.
+    void Render(const std::string& champion, Edit& edit, float room);
+    // Call after putting another drawing on the canvas. Sets the zoom to show all of it, and the mirror and colour to
+    // go on as it was drawn.
     void AdaptTo(const CrosshairProduct::SharedDrawing& drawing);
-    void DrawPencil(ImDrawList* draw, ImVec2 center, float size, ImU32 color);
+    // Zooms out when a drawing has outgrown the view.
+    void KeepInView(const CrosshairProduct::SharedDrawing& drawing);
+    // The colour to draw with.
+    std::uint32_t Color(const CrosshairProduct::Drawing& drawing);
 } // namespace CrosshairEditor

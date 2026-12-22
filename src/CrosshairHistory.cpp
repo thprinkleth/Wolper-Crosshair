@@ -1,6 +1,5 @@
 #include "CrosshairHistory.h"
 
-#include <optional>
 #include <vector>
 
 #include "ext/imgui/imgui.h"
@@ -21,12 +20,12 @@ namespace {
 
     History g_history;
 
-    void Step(Profile& profile, std::vector<Profile>& from, std::vector<Profile>& to) {
-        if (from.empty()) return;
-        to.push_back(profile);
-        profile = from.back();
+    std::optional<Profile> Step(std::vector<Profile>& from, std::vector<Profile>& to) {
+        if (from.empty()) return std::nullopt;
+        to.push_back(g_history.settled);
+        g_history.settled = from.back();
         from.pop_back();
-        g_history.settled = profile;
+        return g_history.settled;
     }
 } // namespace
 
@@ -51,11 +50,11 @@ namespace CrosshairHistory {
         return !g_history.redo.empty();
     }
 
-    void Undo(Profile& profile) {
-        Step(profile, g_history.undo, g_history.redo);
+    std::optional<Profile> Undo() {
+        return Step(g_history.undo, g_history.redo);
     }
 
-    void Redo(Profile& profile) {
-        Step(profile, g_history.redo, g_history.undo);
+    std::optional<Profile> Redo() {
+        return Step(g_history.redo, g_history.undo);
     }
 } // namespace CrosshairHistory

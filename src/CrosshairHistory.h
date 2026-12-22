@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 namespace CrosshairProduct {
@@ -16,6 +17,7 @@ namespace CrosshairHistory {
 
     bool CanUndo();
     bool CanRedo();
-    void Undo(CrosshairProduct::Profile& profile);
-    void Redo(CrosshairProduct::Profile& profile);
+    // The crosshair to go back or forward to, or nothing at the end of the steps.
+    std::optional<CrosshairProduct::Profile> Undo();
+    std::optional<CrosshairProduct::Profile> Redo();
 } // namespace CrosshairHistory

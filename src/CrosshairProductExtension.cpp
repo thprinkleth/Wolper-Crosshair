@@ -161,6 +161,7 @@ namespace {
         .drawRailGlyph = CrosshairUi::DrawGlyph,
         .isReady = ProductRuntimeContext::IsReady,
         .onFrameUpdate = OnFrameUpdate,
+        .handleWndProc = CrosshairUi::HandleWndProc,
         .shouldRenderOverlay = ShouldRenderOverlay,
         .renderOverlay = CrosshairUi::RenderOverlay,
         .renderTab = CrosshairUi::RenderTab,

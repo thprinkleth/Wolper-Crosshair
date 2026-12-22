@@ -6,6 +6,7 @@
 
 #include "ext/json.hpp"
 #include "src/CrosshairState.h"
+#include "src/Presets.h"
 #include "src/Settings/Settings.h"
 
 namespace {
@@ -157,7 +158,9 @@ namespace {
         CrosshairProduct::state.obscured.store(false, std::memory_order_release);
         CrosshairProduct::state.activeChampion.store(nullptr, std::memory_order_release);
         CrosshairProduct::SetCharge({});
-        CrosshairProduct::SetConfiguration({});
+        CrosshairProduct::Configuration configuration;
+        configuration.general = CrosshairProduct::DefaultProfile();
+        CrosshairProduct::SetConfiguration(std::move(configuration));
     }
 
     void Load(const Json& root) {
@@ -172,7 +175,10 @@ namespace {
         ReadValue(features, "crosshairPreviewBackground", configuration.previewBackground);
         ReadValue(features, "crosshairSaved", configuration.saved);
         // Existing flat settings remain the general profile, so older files need no migration.
-        LoadProfile(features, configuration.general);
+        if (features.contains("crosshairStyle") || features.contains("crosshairSize"))
+            LoadProfile(features, configuration.general);
+        else
+            configuration.general = CrosshairProduct::DefaultProfile();
         const auto profiles = features.find("crosshairChampions");
         if (profiles != features.end() && profiles->is_object()) {
             // Restrict stored profiles to the known roster and ignore malformed entries.

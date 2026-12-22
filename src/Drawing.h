@@ -49,10 +49,13 @@ namespace CrosshairProduct {
         // The most mirroring that would leave the drawing as it is.
         Mirror Symmetry() const;
         std::array<bool, kColorCount> UsedColors() const;
-        // The colour most squares have, or white for an empty drawing.
-        std::uint32_t MainColor() const;
+        // The index of the colour most squares have, counting see-through ones less, or 0 for an empty drawing.
+        int MainColorIndex() const;
         // The square for this colour. A new colour takes the place of the last unused one.
         std::uint8_t SquareFor(std::uint32_t color);
+        // Both take soft edges along: squares in the same colour with less opacity keep their share of it.
+        void ChangeColor(int index, std::uint32_t color);
+        void ColorEverything(int index);
 
         // One text per row, centred on the sheet: '.' for an empty square and the hexadecimal digits 1 to F for the
         // colours. Row count and length are odd.
