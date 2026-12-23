@@ -63,6 +63,12 @@ Default, and **Reset to Default** appears while the chosen champion's crosshair
 differs from it. The crosshair switches with your champion in a match. Settings
 save when the menu closes.
 
+**Use the game's crosshair** leaves the chosen champion with the crosshair and charge
+ring of the game. The crosshair you made for them comes back when it is turned off.
+
+**Saved data** at the end of the settings deletes all your own presets, or the
+crosshairs of all champions.
+
 ## Crosshairs from earlier versions
 
 Earlier versions built crosshairs from lines, a circle and a dot in any fraction of

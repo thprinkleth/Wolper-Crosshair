@@ -90,11 +90,19 @@ namespace CrosshairProduct {
         ChargeSettings charge;
     };
 
+    struct ChampionCrosshair {
+        Profile profile;
+        // The game's own crosshair stays on for this champion; `profile` is kept for when it no longer does.
+        bool useGame = false;
+
+        bool operator==(const ChampionCrosshair&) const = default;
+    };
+
     struct Configuration {
         bool enabled = false;
         ChargeSettings charge;
         Profile general;
-        std::map<std::string, Profile, std::less<>> champions;
+        std::map<std::string, ChampionCrosshair, std::less<>> champions;
         // Share codes of the crosshairs the player keeps to choose from.
         std::vector<std::string> saved;
         // Map key shown behind the menu preview; empty for the plain card.
@@ -105,6 +113,7 @@ namespace CrosshairProduct {
 
     struct State {
         std::atomic_bool obscured{false};
+        // Wolper's crosshair replaces the game's for the champion in play.
         std::atomic_bool enabled{false};
         std::atomic_bool chargeIndicator{true};
         // Packed ChargeReading: low 32 bits are progress float bits, high 32 bits are style | (releasing << 8).
@@ -118,6 +127,7 @@ namespace CrosshairProduct {
     const std::vector<std::string>& Champions();
     Configuration GetConfiguration();
     void SetConfiguration(Configuration configuration);
+    void SetActiveChampion(const char* champion);
     Profile ResolveProfile(const Configuration& configuration, std::string_view champion);
     Profile ActiveProfile();
     ActiveRenderState ActiveRender();

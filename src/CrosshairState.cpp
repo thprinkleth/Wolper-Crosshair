@@ -10,6 +10,15 @@
 namespace {
     std::mutex g_configurationMutex;
     CrosshairProduct::Configuration g_configuration;
+
+    // Call with the mutex held.
+    void UpdateEnabled() {
+        using CrosshairProduct::state;
+        const char* champion = state.activeChampion.load(std::memory_order_acquire);
+        const auto own = g_configuration.champions.find(champion ? champion : "");
+        const bool useGame = own != g_configuration.champions.end() && own->second.useGame;
+        state.enabled.store(g_configuration.enabled && !useGame, std::memory_order_release);
+    }
 } // namespace
 
 namespace CrosshairProduct {
@@ -35,13 +44,20 @@ namespace CrosshairProduct {
     void SetConfiguration(Configuration configuration) {
         const std::lock_guard lock(g_configurationMutex);
         g_configuration = std::move(configuration);
-        state.enabled.store(g_configuration.enabled, std::memory_order_release);
+        UpdateEnabled();
         state.chargeIndicator.store(g_configuration.charge.enabled, std::memory_order_release);
+    }
+
+    void SetActiveChampion(const char* const champion) {
+        if (state.activeChampion.load(std::memory_order_relaxed) == champion) return;
+        const std::lock_guard lock(g_configurationMutex);
+        state.activeChampion.store(champion, std::memory_order_release);
+        UpdateEnabled();
     }
 
     Profile ResolveProfile(const Configuration& configuration, const std::string_view champion) {
         const auto found = configuration.champions.find(champion);
-        return found == configuration.champions.end() ? configuration.general : found->second;
+        return found == configuration.champions.end() ? configuration.general : found->second.profile;
     }
 
     Profile ActiveProfile() {

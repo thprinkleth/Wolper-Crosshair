@@ -20,6 +20,7 @@
 #include "src/EditorKeys.h"
 #include "src/Overlay/ChampionPortraits.h"
 #include "src/Overlay/OverlayMenuTheme.h"
+#include "src/Overlay/SavedData.h"
 #include "src/Overlay/UiFeedback.h"
 #include "src/Overlay/UiWidgets.h"
 #include "src/Presets.h"
@@ -193,11 +194,13 @@ namespace {
             }
         }
         std::string removal;
-        for (const auto& [champion, profile] : configuration.champions) {
+        for (const auto& [champion, own] : configuration.champions) {
             if (!filter.PassFilter(champion.c_str())) continue;
             ++matches;
             bool removed = false;
-            if (ProfileRow(champion, champion == g_selectedChampion, activeHasProfile && champion == active ? "In game" : nullptr, nullptr, &removed)) {
+            const char* note = own.useGame ? "Game's crosshair" : nullptr;
+            if (activeHasProfile && champion == active) note = "In game";
+            if (ProfileRow(champion, champion == g_selectedChampion, note, nullptr, &removed)) {
                 g_selectedChampion = champion;
                 ImGui::CloseCurrentPopup();
             }
@@ -219,7 +222,7 @@ namespace {
             }
             ++matches;
             if (ProfileRow(champion, false, nullptr, "Add")) {
-                configuration.champions.emplace(champion, configuration.general);
+                configuration.champions.emplace(champion, CrosshairProduct::ChampionCrosshair{configuration.general});
                 g_selectedChampion = champion;
                 ImGui::CloseCurrentPopup();
             }
@@ -236,7 +239,7 @@ namespace {
     // ---- The crosshair being edited ----------------------------------------
 
     Profile& SelectedProfile(CrosshairProduct::Configuration& configuration) {
-        return g_selectedChampion.empty() ? configuration.general : configuration.champions.at(g_selectedChampion);
+        return g_selectedChampion.empty() ? configuration.general : configuration.champions.at(g_selectedChampion).profile;
     }
 
     // The crosshair in squares. One of the older styles stays as it is stored until something changes on the canvas.
@@ -312,12 +315,13 @@ namespace {
     void ChampionRow(CrosshairProduct::Configuration& configuration) {
         constexpr const char* reset = "Reset to Default";
         constexpr float spacing = 8.0f;
-        const bool differs = !g_selectedChampion.empty() && configuration.champions.at(g_selectedChampion) != configuration.general;
+        CrosshairProduct::ChampionCrosshair* const own = g_selectedChampion.empty() ? nullptr : &configuration.champions.at(g_selectedChampion);
+        const bool differs = own && !own->useGame && own->profile != configuration.general;
         const float resetWidth = differs ? UiWidgets::ButtonWidth(reset) + spacing : 0.0f;
         UiWidgets::BeginRow("Crosshair for", "Champions without their own crosshair use the Default one.", resetWidth + ProfileButtonWidth(g_selectedChampion));
         if (differs) {
             if (UiWidgets::Button(reset)) {
-                configuration.champions.at(g_selectedChampion) = configuration.general;
+                own->profile = configuration.general;
                 CrosshairEditor::AdaptTo(OnCanvas(configuration.general).drawing);
             }
             ImGui::SameLine(0.0f, spacing);
@@ -328,6 +332,14 @@ namespace {
         }
         ProfilePicker(configuration);
         UiWidgets::EndRow();
+    }
+
+    // Lets the chosen champion keep the game's crosshair. True while it does.
+    bool GameCrosshairRow(CrosshairProduct::Configuration& configuration) {
+        if (g_selectedChampion.empty()) return false;
+        bool& useGame = configuration.champions.at(g_selectedChampion).useGame;
+        SwitchRow("Use the game's crosshair", &useGame, "Turns off Wolper's crosshair and charge ring on this champion.");
+        return useGame;
     }
 
     void ReadSaved(const std::vector<std::string>& codes) {
@@ -609,12 +621,49 @@ namespace {
 
     // ---- Page ------------------------------------------------------------------
 
+    void SavedDataSection() {
+        static constexpr SavedData::Kind kSaved[] = {
+            {
+                .label = "Your presets",
+                .one = "preset",
+                .many = "presets",
+                .consequence = "Your crosshair stays as it is.",
+                .measure = [] { return SavedData::Amount{CrosshairProduct::GetConfiguration().saved.size()}; },
+                .remove =
+                    [] {
+                        auto configuration = CrosshairProduct::GetConfiguration();
+                        configuration.saved.clear();
+                        CrosshairProduct::SetConfiguration(std::move(configuration));
+                        return std::size_t{0};
+                    },
+                .inSettings = true,
+            },
+            {
+                .label = "Champions' own crosshairs",
+                .one = "crosshair",
+                .many = "crosshairs",
+                .consequence = "These champions use the Default one again.",
+                .measure = [] { return SavedData::Amount{CrosshairProduct::GetConfiguration().champions.size()}; },
+                .remove =
+                    [] {
+                        auto configuration = CrosshairProduct::GetConfiguration();
+                        configuration.champions.clear();
+                        CrosshairProduct::SetConfiguration(std::move(configuration));
+                        return std::size_t{0};
+                    },
+                .inSettings = true,
+            },
+        };
+        SavedData::Section(kSaved);
+    }
+
     void RenderSettings(CrosshairProduct::Configuration& configuration, const Profile& stored, Edit& edit) {
         PreviewCard(configuration.previewBackground, stored);
         ShapeSection(edit);
         LookSection(edit.profile);
         ShareSection(stored, edit);
         ChargeSection(configuration.charge);
+        SavedDataSection();
     }
 
     // The canvas on the left, where it stays in view while the page scrolls, and the settings on the right; one column
@@ -669,6 +718,13 @@ namespace {
 
         UiWidgets::BeginSection();
         ChampionRow(configuration);
+        if (GameCrosshairRow(configuration)) {
+            UiWidgets::EndSection();
+            ChargeSection(configuration.charge);
+            SavedDataSection();
+            if (configuration != saved) CrosshairProduct::SetConfiguration(std::move(configuration));
+            return;
+        }
         Profile& stored = SelectedProfile(configuration);
         CrosshairHistory::Open(g_selectedChampion, stored);
         ImGui::PushID(g_selectedChampion.empty() ? "generalProfile" : g_selectedChampion.c_str());

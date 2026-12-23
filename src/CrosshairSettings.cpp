@@ -185,9 +185,10 @@ namespace {
             for (const auto& champion : CrosshairProduct::Champions()) {
                 const auto entry = profiles->find(champion);
                 if (entry == profiles->end() || !entry->is_object()) continue;
-                Profile profile = configuration.general;
-                LoadProfile(*entry, profile);
-                configuration.champions.emplace(champion, profile);
+                CrosshairProduct::ChampionCrosshair own{configuration.general};
+                LoadProfile(*entry, own.profile);
+                ReadValue(*entry, "crosshairUseGame", own.useGame);
+                configuration.champions.emplace(champion, std::move(own));
             }
         }
         CrosshairProduct::SetConfiguration(std::move(configuration));
@@ -204,8 +205,9 @@ namespace {
         features["crosshairSaved"] = configuration.saved;
         SaveProfile(features, configuration.general);
         Json profiles = Json::object();
-        for (const auto& [champion, profile] : configuration.champions) {
-            SaveProfile(profiles[champion], profile);
+        for (const auto& [champion, own] : configuration.champions) {
+            SaveProfile(profiles[champion], own.profile);
+            profiles[champion]["crosshairUseGame"] = own.useGame;
         }
         // Replace the object so removing an override also removes it from disk.
         features["crosshairChampions"] = std::move(profiles);

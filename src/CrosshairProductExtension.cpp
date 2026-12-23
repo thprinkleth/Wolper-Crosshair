@@ -51,7 +51,7 @@ namespace {
             }
             // Keep the last local champion through a pawnless respawn in this match.
         }
-        CrosshairProduct::state.activeChampion.store(g_champion, std::memory_order_release);
+        CrosshairProduct::SetActiveChampion(g_champion);
     }
 
     // The game draws its reticle only while the camera is on the player's own living champion: not while dead, in the
