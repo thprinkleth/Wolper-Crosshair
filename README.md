@@ -58,10 +58,10 @@ Imani's fire stance. It is one setting for every crosshair.
 Default is the crosshair for every champion without one of their own. The button
 beside **Crosshair for** lists Default, the champions that have their own, and
 every other champion under **Add a champion**; choosing one of those starts it as a
-copy of Default. Hovering a champion shows a delete button that returns them to
-Default, and **Reset to Default** appears while the chosen champion's crosshair
-differs from it. The crosshair switches with your champion in a match. Settings
-save when the menu closes.
+copy of Default. Hovering a champion shows an X that returns them to Default once
+it is held for a moment, and **Reset to Default** appears while the chosen
+champion's crosshair differs from it. The crosshair switches with your champion in
+a match. Settings save when the menu closes.
 
 **Use the game's crosshair** leaves the chosen champion with the crosshair and charge
 ring of the game. The crosshair you made for them comes back when it is turned off.

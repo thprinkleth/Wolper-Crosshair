@@ -37,6 +37,7 @@ namespace {
     using UiWidgets::SwitchRow;
 
     constexpr float kListIconSize = 24.0f;
+    constexpr float kListIconInset = 4.0f;
     constexpr float kTileSpacing = 6.0f;
 
     std::string g_selectedChampion;
@@ -84,32 +85,32 @@ namespace {
     }
 
     // Full-width list row: icon, name, and an optional muted note on the right.
-    // With `removed`, hovering the row shows a delete button at its right end.
+    // With `removed`, hovering the row shows a button at its right end to hold for removing it.
     bool ProfileRow(const std::string& champion, const bool selected, const char* note, const char* hoverNote = nullptr, bool* removed = nullptr) {
+        constexpr float removeSeconds = 0.2f;
         ImGui::PushID(champion.empty() ? "##general" : champion.c_str());
-        const float height = kListIconSize + 8.0f;
+        const float height = kListIconSize + kListIconInset * 2.0f;
         const ImVec2 position = ImGui::GetCursorScreenPos();
         const ImVec2 size(ImGui::GetContentRegionAvail().x, height);
         const ImVec2 maximum(position.x + size.x, position.y + size.y);
         if (removed) ImGui::SetNextItemAllowOverlap();
         const bool clicked = ImGui::InvisibleButton("##row", size);
-        // Test the rectangle so the row stays highlighted while the delete
+        // Test the rectangle so the row stays highlighted while the remove
         // button on top of it takes the hover. Allow an active item, or
-        // pressing the delete button (or typing in the search field) would
-        // hide it before the click completes.
+        // holding the remove button (or typing in the search field) would
+        // hide it.
         const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(position, maximum);
         if (ImGui::IsItemActivated()) UiFeedback::Play(UiFeedback::Sound::Click);
         if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         const bool showRemove = removed && hovered;
-        const float removeSize = ImGui::GetFrameHeight();
 
         if (ImGui::IsItemVisible()) {
             ImDrawList* draw = ImGui::GetWindowDrawList();
             if (selected || hovered) draw->AddRectFilled(position, maximum, selected ? ImGui::GetColorU32(ImGuiCol_Header) : ImGui::GetColorU32(Palette::FillHover), Metrics::ControlRounding);
-            DrawProfileIcon(draw, ImVec2(position.x + 4.0f, position.y + 4.0f), kListIconSize, champion);
+            DrawProfileIcon(draw, ImVec2(position.x + kListIconInset, position.y + kListIconInset), kListIconSize, champion);
 
             const float textY = position.y + (height - ImGui::GetTextLineHeight()) * 0.5f;
-            float nameRight = maximum.x - (showRemove ? removeSize + 12.0f : 8.0f);
+            float nameRight = maximum.x - (showRemove ? kListIconSize + kListIconInset : 0.0f) - 8.0f;
             if (const char* trailing = hovered && hoverNote ? hoverNote : note) {
                 const float width = ImGui::CalcTextSize(trailing).x;
                 draw->AddText(ImVec2(nameRight - width, textY), ImGui::GetColorU32(Palette::TextFaint), trailing);
@@ -121,9 +122,12 @@ namespace {
         }
         if (showRemove) {
             ImGui::SameLine();
-            ImGui::SetCursorScreenPos(ImVec2(maximum.x - removeSize - 4.0f, position.y + (height - removeSize) * 0.5f));
-            const std::string tooltip = std::string("Remove ") + champion;
-            if (UiWidgets::IconButton("remove", UiWidgets::Icon::Delete, tooltip.c_str(), UiWidgets::ButtonKind::Danger)) *removed = true;
+            ImGui::SetCursorScreenPos(ImVec2(maximum.x - kListIconSize - kListIconInset, position.y + kListIconInset));
+            const std::string tooltip = "Hold to remove " + champion;
+            // As large as the portrait at the row's other end.
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (kListIconSize - ImGui::GetFontSize()) * 0.5f));
+            *removed = UiWidgets::HoldButton("remove", UiWidgets::Icon::Close, removeSeconds, tooltip.c_str());
+            ImGui::PopStyleVar();
         }
         ImGui::PopID();
         return clicked;
@@ -170,16 +174,25 @@ namespace {
     void ProfilePicker(CrosshairProduct::Configuration& configuration) {
         const ImVec2 anchor(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + 4.0f);
         ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2((std::min)(300.0f, ImGui::GetIO().DisplaySize.x - 32.0f), 0.0f));
-        if (!ImGui::BeginPopup("profilePicker")) return;
+        const float width = (std::min)(300.0f, ImGui::GetIO().DisplaySize.x - 32.0f);
+        ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+        // The list spans the pop-up and pads its rows itself, so its scroll bar stands in the padding beside them.
+        const ImVec2 padding = ImGui::GetStyle().WindowPadding;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, padding.y));
+        const bool open = ImGui::BeginPopup("profilePicker");
+        ImGui::PopStyleVar();
+        if (!open) return;
         // The list it opens from packs its rows without spacing.
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 8.0f));
 
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        UiWidgets::SearchField("profileSearch", "Search champions", g_championSearch, sizeof(g_championSearch));
+        ImGui::SetCursorPosX(padding.x);
+        UiWidgets::SearchField("profileSearch", "Search champions", g_championSearch, sizeof(g_championSearch), width - padding.x * 2.0f);
         ImGuiTextFilter filter(g_championSearch);
         UiWidgets::PrepareSmoothScroll("profileList");
-        ImGui::BeginChild("profileList", ImVec2(0.0f, (std::min)(360.0f, ImGui::GetIO().DisplaySize.y * 0.45f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padding.x, 0.0f));
+        ImGui::BeginChild("profileList", ImVec2(0.0f, (std::min)(360.0f, ImGui::GetIO().DisplaySize.y * 0.45f)), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+        ImGui::PopStyleVar();
         UiWidgets::FinishSmoothScroll();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 2.0f));
 
@@ -216,7 +229,9 @@ namespace {
         for (const auto& champion : CrosshairProduct::Champions()) {
             if (configuration.champions.contains(champion) || !filter.PassFilter(champion.c_str())) continue;
             if (!labelled) {
+                ImGui::Indent(kListIconInset);
                 UiWidgets::SectionHeader("Add a champion");
+                ImGui::Unindent(kListIconInset);
                 ImGui::Dummy(ImVec2(0.0f, 2.0f));
                 labelled = true;
             }
