@@ -512,56 +512,15 @@ namespace {
         ImGui::Dummy(ImVec2(width, height));
     }
 
-    struct Preview {
-        ImRect area;
-        ImTextureID background = ImTextureID_Invalid;
-    };
-
-    Preview ShowPreview(const std::string& background, const Profile& stored, const float height) {
+    void ShowPreview(const std::string& background, const Profile& stored, const float height) {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 size(ImGui::GetContentRegionAvail().x, height);
-        const Preview preview{ImRect(origin, origin + size), background.empty() ? ImTextureID_Invalid : CrosshairBackgrounds::Get(background)};
-        DrawCrosshairPreview(ImGui::GetWindowDrawList(), preview.area.Min, preview.area.Max, stored, preview.background);
+        DrawCrosshairPreview(ImGui::GetWindowDrawList(), origin, origin + size, stored, background.empty() ? ImTextureID_Invalid : CrosshairBackgrounds::Get(background));
+        UiWidgets::KeepLit(origin, origin + size);
         ImGui::Dummy(size);
-        return preview;
     }
 
     // ---- Settings ------------------------------------------------------------
-
-    // The dial of one of the preview's settings, while it is open.
-    ImGuiWindow* g_openDial = nullptr;
-
-    // A dial dims the page it opens over, and with it what it changes. The preview stays lit, as far as the dial leaves
-    // it free.
-    void KeepLit(const Preview& preview, const Profile& stored) {
-        const ImGuiWindow* dial = g_openDial;
-        if (!dial) return;
-        // The dial is square, and the last thing in its window.
-        const ImVec2 corner = dial->DC.CursorMaxPos;
-        const float side = corner.y - dial->DC.CursorPosPrevLine.y;
-        const float air = std::round(ImGui::GetFontSize() * 0.6f);
-        const ImRect covered(corner.x - side - air, corner.y - side - air, corner.x + air, corner.y + air);
-        ImRect lit = preview.area;
-        if (lit.Overlaps(covered)) {
-            // Beside or above the dial, wherever more of the preview is left.
-            const std::array<ImRect, 3> parts{{{covered.Max.x, lit.Min.y, lit.Max.x, lit.Max.y}, {lit.Min.x, lit.Min.y, covered.Min.x, lit.Max.y}, {lit.Min.x, lit.Min.y, lit.Max.x, covered.Min.y}}};
-            const auto area = [](const ImRect& part) { return (std::max)(part.GetWidth(), 0.0f) * (std::max)(part.GetHeight(), 0.0f); };
-            lit = *std::max_element(parts.begin(), parts.end(), [&](const ImRect& first, const ImRect& second) { return area(first) < area(second); });
-        }
-        if (lit.GetWidth() <= 0.0f || lit.GetHeight() <= 0.0f) return;
-        dial->DrawList->PushClipRect(lit.Min, lit.Max);
-        DrawCrosshairPreview(dial->DrawList, preview.area.Min, preview.area.Max, stored, preview.background);
-        dial->DrawList->PopClipRect();
-    }
-
-    // An amount the preview shows.
-    bool SeenAmount(const char* strId, const char* label, float* value, const float minimum, const float maximum, const UiWidgets::SliderTextFn valueText) {
-        const bool changed = UiWidgets::RingAmount(strId, label, value, minimum, maximum, valueText);
-        ImGui::PushID(strId);
-        if (ImGui::IsPopupOpen(ImGui::GetID("##amount"), ImGuiPopupFlags_None)) g_openDial = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
-        ImGui::PopID();
-        return changed;
-    }
 
     void WriteWhole(const float value, char* buffer, const std::size_t size) {
         std::snprintf(buffer, size, "%d", static_cast<int>(std::lround(value)));
@@ -577,7 +536,7 @@ namespace {
         static float turnedTo = 0.0f;
         const ImGuiID id = ImGui::GetID(strId);
         float amount = turned == id && std::lround(turnedTo) == *value ? turnedTo : static_cast<float>(*value);
-        if (!SeenAmount(strId, label, &amount, static_cast<float>(minimum), static_cast<float>(maximum), WriteWhole)) return false;
+        if (!UiWidgets::RingAmount(strId, label, &amount, static_cast<float>(minimum), static_cast<float>(maximum), WriteWhole)) return false;
         turned = id;
         turnedTo = amount;
         const int whole = static_cast<int>(std::lround(amount));
@@ -648,7 +607,7 @@ namespace {
         UiWidgets::RingSwitch("Outline", &profile.outline);
         BeginDependent(profile.outline);
         UiWidgets::RingSwitch("Soft", &profile.softOutline);
-        SeenAmount("outlineThickness", "Thickness", &profile.outlineThickness, 0.5f, 4.0f, WritePixels);
+        UiWidgets::RingAmount("outlineThickness", "Thickness", &profile.outlineThickness, 0.5f, 4.0f, WritePixels);
         UiWidgets::RingColor("outlineColor", "Colour", profile.outlineColor.data(), true);
         EndDependent();
         UiWidgets::EndRings();
@@ -669,8 +628,6 @@ namespace {
 
     // ---- Sharing ---------------------------------------------------------------
 
-    constexpr double kCopiedSeconds = 1.5;
-    double g_copiedAt = -kCopiedSeconds;
     char g_codeText[CrosshairProduct::ShareCode::kMaxLength + 1]{};
     const char* g_codeError = nullptr;
 
@@ -704,8 +661,7 @@ namespace {
 
     void Share(const Profile& stored, Edit& edit) {
         constexpr float spacing = 6.0f;
-        const char* copy = ImGui::GetTime() < g_copiedAt + kCopiedSeconds ? "Copied###copy" : "Copy###copy";
-        const float copyRoom = (std::max)(UiWidgets::SmallButtonWidth("Copy"), UiWidgets::SmallButtonWidth("Copied"));
+        const float copyWidth = UiWidgets::CopyButtonWidth("Copy");
         const float pasteWidth = UiWidgets::SmallButtonWidth("Paste");
 
         UiWidgets::BeginRings("");
@@ -714,12 +670,9 @@ namespace {
         const float right = origin.x + ImGui::GetContentRegionAvail().x;
         const float top = origin.y - std::floor((UiWidgets::TitleLineHeight() - TitleSize()) * 0.5f);
         ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
-        UiWidgets::TitleLine(right - origin.x > ImGui::GetFontSize() * 12.0f ? "Share code" : "Share", copyRoom + spacing + pasteWidth);
-        ImGui::SetCursorScreenPos(ImVec2(right - pasteWidth - spacing - UiWidgets::SmallButtonWidth(copy), top));
-        if (UiWidgets::SmallButton(copy)) {
-            ImGui::SetClipboardText(CurrentCode(stored).c_str());
-            g_copiedAt = ImGui::GetTime();
-        }
+        UiWidgets::TitleLine(right - origin.x > ImGui::GetFontSize() * 12.0f ? "Share code" : "Share", copyWidth + spacing + pasteWidth);
+        ImGui::SetCursorScreenPos(ImVec2(right - pasteWidth - spacing - copyWidth, top));
+        if (UiWidgets::CopyButton("Copy")) ImGui::SetClipboardText(CurrentCode(stored).c_str());
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) UiWidgets::Tooltip("Copies a code that gives someone else this crosshair.");
         ImGui::SetCursorScreenPos(ImVec2(right - pasteWidth, top));
         const bool paste = UiWidgets::SmallButton("Paste");
@@ -759,14 +712,11 @@ namespace {
         ChargeRings(configuration.charge);
     }
 
-    // What `preview` shows the changes of.
-    void SettingGroups(CrosshairProduct::Configuration& configuration, const Profile& stored, Edit& edit, const Preview& preview) {
-        g_openDial = nullptr;
+    void SettingGroups(CrosshairProduct::Configuration& configuration, const Profile& stored, Edit& edit) {
         UiWidgets::BeginGroups(kMostGroups, ImGui::GetFontSize() * kGroupWidth);
         SettingRings(configuration, edit);
         Share(stored, edit);
         UiWidgets::EndGroups();
-        KeepLit(preview, stored);
     }
 
     // The gap from one part of the page to the next under it.
@@ -778,9 +728,9 @@ namespace {
     void SettingsBeside(CrosshairProduct::Configuration& configuration, const Profile& stored, Edit& edit, const float height) {
         PreviewLine(configuration.previewBackground);
         const float room = height - ImGui::GetFrameHeightWithSpacing() - CrosshairEditor::ToolsGap() - GroupsHeight(ImGui::GetContentRegionAvail().x);
-        const Preview preview = ShowPreview(configuration.previewBackground, stored, (std::max)(room, std::round(ImGui::GetFontSize() * 9.0f)));
+        ShowPreview(configuration.previewBackground, stored, (std::max)(room, std::round(ImGui::GetFontSize() * 9.0f)));
         PageGap();
-        SettingGroups(configuration, stored, edit, preview);
+        SettingGroups(configuration, stored, edit);
     }
 
     // The same under the canvas, where there is width for both side by side.
@@ -793,10 +743,10 @@ namespace {
 
         UiWidgets::BeginRegion(origin, grid.column);
         PreviewLine(configuration.previewBackground);
-        const Preview preview = ShowPreview(configuration.previewBackground, stored, height - ImGui::GetFrameHeightWithSpacing());
+        ShowPreview(configuration.previewBackground, stored, height - ImGui::GetFrameHeightWithSpacing());
         UiWidgets::EndRegion();
         UiWidgets::BeginRegion(ImVec2(origin.x + grid.column + grid.gap, origin.y + lead), grid.column);
-        SettingGroups(configuration, stored, edit, preview);
+        SettingGroups(configuration, stored, edit);
         UiWidgets::EndRegion();
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(grid.Span(2), height));
