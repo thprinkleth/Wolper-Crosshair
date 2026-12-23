@@ -32,7 +32,7 @@ endforeach()
 wolper_add_product(
     TARGET WolperCrosshair OUTPUT WolperCrosshair
     SETTINGS_FILE "crosshair.json" MENU_ID "WolperCrosshairMenu"
-    VERSION 5.1.0
+    VERSION 5.2.0
     PRODUCT_BIT 1 TAB 1
     PACKAGE WOLPER-CROSSHAIR.tempest ALL_IN_ONE PUBLIC
     COMPOSITION_SOURCE "${WOLPER_CROSSHAIR_COMPOSITION_SOURCE}"
