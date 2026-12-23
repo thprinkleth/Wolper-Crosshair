@@ -21,7 +21,6 @@ void DrawDrawingOutline(ImDrawList* draw, const ImVec2& middle, float square, co
 // Icons stay within `room` of their center.
 void DrawDrawingIcon(ImDrawList* draw, const ImVec2& center, float room, const CrosshairProduct::SharedDrawing& drawing, bool smooth);
 void DrawCrosshairIcon(ImDrawList* draw, const ImVec2& center, float room, const CrosshairProduct::Profile& profile);
-// The crosshair as large as in game, in the middle of a background that is plain without a texture.
-void DrawCrosshairPreview(ImDrawList* draw, const ImVec2& minimum, const ImVec2& maximum, const CrosshairProduct::Profile& profile, ImTextureID background);
+void DrawCrosshairPreview(const ImVec2& size, const CrosshairProduct::Profile& profile, ImTextureID background = ImTextureID{});
 // A crosshair of one of the older styles as squares that look the same on screen, for the canvas to go on from.
 CrosshairProduct::Profile DrawnProfile(const CrosshairProduct::Profile& profile, float interfaceScale);

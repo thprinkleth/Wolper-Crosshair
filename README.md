@@ -1,23 +1,24 @@
 # Crosshair
 
-Draw your crosshair on a canvas. A preset puts a plain crosshair on it, dials
+Draw your crosshair on a canvas. A preset puts a plain crosshair on it, sliders
 change its measures, and everything else is drawn, square by square.
 
 ## The canvas
 
 The canvas has 65 by 65 squares, and its middle square sits on the middle of the
-screen. It always shows the crosshair as it is in game, with its outline.
+screen. It always shows the crosshair as it is in game, with its outline, and the
+picture beside it shows the crosshair in its real size over a map.
 
-Above it is a row of ten plain crosshairs to start from: cross, T, double cross, X,
-dot, circle, brackets, corners, arrow and chevron. A click replaces what is on the
-canvas and keeps the chosen color. **Save as preset** adds the crosshair on the
-canvas to the row, up to 23 of them. While one of those is on the canvas the button
-takes it off the row again, and it stays on the canvas.
+**Presets** holds ten plain crosshairs: cross, T, double cross, X, dot, circle,
+brackets, corners, arrow and chevron. A click replaces what is on the canvas and
+keeps the chosen color. **Save as preset** adds the crosshair on the canvas to the
+row, up to 23 of them. While one of those is on the canvas the button takes it off
+the row again, and it stays on the canvas.
 
 **Shape** has the length (or radius), gap, thickness and center dot of the preset
 on the canvas, in squares. The page reads them off the drawing, so they also work
 for a plain crosshair that was drawn by hand, pasted as a code or brought back by
-undo. They are grey while the canvas shows anything else.
+undo. They rest while the canvas shows anything else.
 
 Every tool has a key, shown beside it:
 
@@ -36,34 +37,31 @@ Every tool has a key, shown beside it:
 The page takes these keys while it is open and no text is typed, and the game does
 not see them. Every other key is still the game's.
 
-**Mirror** repeats every stroke 2, 4 or 8 ways around the middle, and **Brush** sets
-how many squares wide a stroke is. There are 15 colors, each with its own opacity.
-**Edit color** changes the chosen one and everything drawn in it, **Color all**
-gives the whole crosshair the chosen one. Fill recolors a drawn part or fills a
-closed area, and leaves the open space around the crosshair alone. Pasting a picture
-removes a plain background and merges its colors until they fit.
+**Mirror** repeats every stroke 2, 4 or 8 ways around the middle. There are 15
+colors, each with its own opacity. **Edit color** changes the chosen one and
+everything drawn in it, **Color all** gives the whole crosshair the chosen one.
+Fill recolors a drawn part or fills a closed area, and leaves the open space around
+the crosshair alone. Pasting a picture removes a plain background and merges its
+colors until they fit.
 
 ## In game
 
-The picture beside the canvas shows the crosshair in its real size over a map, or
-over none. It stays visible while a dial is open.
-
 **Size** makes each square 1 to 4 screen pixels wide, whatever the interface size.
-From 2x up, **Smooth edges** rounds off the steps between squares; straight edges
-stay sharp. The outline is soft or solid and has a thickness, a color and an
-opacity.
+From 2x up, smooth edges round off the steps between squares; straight edges stay
+sharp. The outline has a soft or solid style, a thickness, a color and an opacity.
 
 The charge ring shows the shrinking ring while charging shots on Sha Lin, Atlas and
 Imani's fire stance. It is one setting for every crosshair.
 
 ## Champions
 
-Default is the crosshair for every champion without one of their own. **Crosshair
-for** lists Default, the champions that have their own, and every other champion
-under **Add a champion**; choosing one of those starts it as a copy of Default.
-Hovering a champion shows a delete button that returns them to Default, and **Reset
-to Default** makes the chosen champion's crosshair a copy of it again. The crosshair
-switches with your champion in a match. Settings save when the menu closes.
+Default is the crosshair for every champion without one of their own. The button
+beside **Crosshair for** lists Default, the champions that have their own, and
+every other champion under **Add a champion**; choosing one of those starts it as a
+copy of Default. Hovering a champion shows a delete button that returns them to
+Default, and **Reset to Default** appears while the chosen champion's crosshair
+differs from it. The crosshair switches with your champion in a match. Settings
+save when the menu closes.
 
 ## Crosshairs from earlier versions
 
@@ -74,11 +72,10 @@ partly covered ones see-through, and the first change goes on from those.
 
 ## Share codes
 
-**Copy** copies the code of the crosshair on the canvas, and **Paste** uses the
-crosshair whose code you copied. With no valid code copied it opens a field to type
-or mend one in. A code holds the whole look and no other setting, so it can be used
-for Default or any champion. Damaged or unsupported codes show an error and change
-nothing.
+The code field always shows the code of the crosshair on the canvas. Paste a valid
+code into it to use that crosshair. A code holds the whole look and no other
+setting, so it can be used for Default or any champion. Damaged or unsupported
+codes show an error and change nothing.
 
 Codes are written without separators using letters, digits and
 `!#$%&()+,./;<=>?@[]^{}`. Quotes, backslash, `-` and the characters chat apps

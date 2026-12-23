@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -323,8 +322,6 @@ namespace {
         const float before = static_cast<float>(Drawing::kReach) * size;
         const ImVec2 minimum((std::max)(corner.x, middle.x - before), (std::max)(corner.y, middle.y - before));
         const ImVec2 maximum((std::min)(corner.x + area.x, middle.x + before + size), (std::min)(corner.y + area.y, middle.y + before + size));
-        // Zoomed all the way out, the view shows a little more than there is to draw on.
-        draw->AddRectFilled(corner, corner + area, ImGui::GetColorU32(Palette::BoxBg), Metrics::ControlRounding);
         draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(Palette::Fill), Metrics::ControlRounding);
         draw->PushClipRect(minimum, maximum, true);
         DrawGrid(draw, middle, size, ScreenPixel());
@@ -360,26 +357,25 @@ namespace {
             {MousePart::Middle, "Move view", held && g_editor.button == ImGuiMouseButton_Middle, g_editor.zoom > 0},
         }};
 
+        // The tool's name keeps the room of the longest one, so the hints after it hold still.
         float widestTool = 0.0f;
         for (const char* tool : tools)
             widestTool = (std::max)(widestTool, ImGui::CalcTextSize(tool).x);
         const float font = ImGui::GetFontSize();
         const float iconGap = std::round(font * 0.35f);
-        const auto hintWidth = [&](const Hint& hint) { return std::ceil(InputHints::MouseWidth(hint.part) + iconGap + (hint.part == MousePart::Left ? widestTool : ImGui::CalcTextSize(hint.text).x)); };
+        const auto hintWidth = [&](const Hint& hint) { return InputHints::MouseWidth(hint.part) + iconGap + (hint.part == MousePart::Left ? widestTool : ImGui::CalcTextSize(hint.text).x); };
         float total = 0.0f;
         for (const Hint& hint : hints)
             total += hintWidth(hint);
         const float gap = std::floor((std::min)((width - total) / static_cast<float>(hints.size() - 1), font * 1.3f));
 
-        // The tool's own hint stands at the left. The others end the line, where they hold still whatever its name.
-        const float others = total - hintWidth(hints.front()) + gap * static_cast<float>(hints.size() - 2);
         ImVec2 at = position;
         for (const Hint& hint : hints) {
             ImGui::BeginDisabled(!hint.usable);
             InputHints::DrawMouse(ImGui::GetWindowDrawList(), at, hint.part, hint.lit);
             HintText(ImVec2(at.x + InputHints::MouseWidth(hint.part) + iconGap, at.y), hint.text);
             ImGui::EndDisabled();
-            at.x = &hint == &hints.front() ? position.x + width - others : at.x + hintWidth(hint) + gap;
+            at.x += std::ceil(hintWidth(hint)) + gap;
         }
     }
 
@@ -463,18 +459,10 @@ namespace {
         bool enabled = true;
     };
 
-    // Middle of a row's icon, and where its name starts, from the row's left edge.
-    float IconMiddle() {
-        return std::round(ImGui::GetFontSize() * 0.9f);
-    }
-
-    float NameStart() {
-        return std::round(ImGui::GetFontSize() * 1.9f);
-    }
-
-    // One line of the list: an icon, what it does, and the key that does it too. True when clicked.
+    // One line of the list: an icon, what it does, and the key that does it too. True when clicked. The icon takes
+    // `iconWidth` font sizes.
     template<typename DrawEntryIcon>
-    bool ListEntry(const char* strId, const Entry& entry, const ImVec2 size, const DrawEntryIcon& drawIcon) {
+    bool ListEntry(const char* strId, const Entry& entry, const ImVec2 size, const DrawEntryIcon& drawIcon, const float iconWidth = 1.0f) {
         ImGui::BeginDisabled(!entry.enabled);
         const ImVec2 minimum = ImGui::GetCursorScreenPos();
         const ImVec2 maximum(minimum.x + size.x, minimum.y + size.y);
@@ -488,8 +476,8 @@ namespace {
         if (entry.chosen || hovered) draw->AddRectFilled(minimum, maximum, entry.chosen ? ImGui::GetColorU32(ImGuiCol_Header) : ImGui::GetColorU32(Palette::FillHover), Metrics::ControlRounding);
         const float font = ImGui::GetFontSize();
         const float middle = (minimum.y + maximum.y) * 0.5f;
-        drawIcon(draw, ImVec2(minimum.x + IconMiddle(), middle), ImGui::GetColorU32(entry.chosen || hovered ? Palette::Text : Palette::IconIdle));
-        draw->AddText(entry.chosen ? OverlayMenuTheme::StrongFont() : ImGui::GetFont(), font, ImVec2(minimum.x + NameStart(), std::floor(middle - font * 0.5f)), ImGui::GetColorU32(Palette::Text), entry.label);
+        drawIcon(draw, ImVec2(minimum.x + std::round(font * (0.4f + iconWidth * 0.5f)), middle), ImGui::GetColorU32(entry.chosen || hovered ? Palette::Text : Palette::IconIdle));
+        draw->AddText(entry.chosen ? OverlayMenuTheme::StrongFont() : ImGui::GetFont(), font, ImVec2(minimum.x + std::round(font * (0.9f + iconWidth)), std::floor(middle - font * 0.5f)), ImGui::GetColorU32(Palette::Text), entry.label);
         if (*entry.keys) InputHints::DrawKeys(draw, ImVec2(maximum.x - InputHints::KeysWidth(entry.keys) - 5.0f, std::floor(middle - InputHints::Height() * 0.5f)), entry.keys);
         ImGui::RenderNavCursor(ImRect(minimum, maximum), ImGui::GetItemID());
         ImGui::EndDisabled();
@@ -514,96 +502,112 @@ namespace {
         profile.drawing = SharedDrawing(colored);
     }
 
-    // The keys struck since the last frame.
-    class StruckKeys {
-    public:
-        // One struck during a stroke is left out rather than changing the tool in the middle of it, and so is one
-        // struck over a pop-up.
-        StruckKeys() : commands(EditorKeys::TakePressed()) {
-            if (ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) commands = 0;
-        }
+    constexpr int kListEntries = EditorKeys::kToolCount + 5;
+    constexpr float kListDivider = 13.0f;
 
-        bool operator()(const EditorKeys::Command command) const {
-            return (commands >> static_cast<int>(command) & 1u) != 0;
-        }
-
-    private:
-        unsigned commands;
-    };
-
-    float ToolIconSize() {
-        return ImGui::GetFontSize() * 0.4f;
-    }
-
-    void Tools(const StruckKeys& keyed, const ImVec2 size) {
+    // Everything there is to do to the canvas, each with its key.
+    void ToolList(CrosshairEditor::Edit& edit, const float width, const float entryHeight) {
         static constexpr std::array<Entry, EditorKeys::kToolCount> tools{{{"Draw", "1"}, {"Erase", "2"}, {"Line", "3"}, {"Box", "4"}, {"Circle", "5", "From its middle."}, {"Fill", "6", "Fills a closed area, or recolours a drawn part."}, {"Pick colour", "7", "Takes the colour of a square you click."}, {"Move", "8", "Moves the whole drawing."}}};
+        const unsigned keys = EditorKeys::TakePressed();
+        // A key struck during a stroke is left out rather than changing the tool in the middle of it.
+        const auto keyed = [&](const EditorKeys::Command command) { return !ImGui::IsAnyItemActive() && (keys >> static_cast<int>(command) & 1u) != 0; };
+        const ImVec2 size(width, entryHeight);
+        const float icon = ImGui::GetFontSize() * 0.4f;
+        const float glyph = ImGui::GetFontSize() * 1.75f;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+
         for (std::size_t index = 0; index < tools.size(); ++index) {
             const auto tool = static_cast<Tool>(index);
             Entry entry = tools[index];
             entry.chosen = g_editor.tool == tool;
-            const bool clicked = ListEntry(entry.label, entry, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32 color) { DrawToolIcon(draw, center, ToolIconSize(), color, tool); });
+            const bool clicked = ListEntry(entry.label, entry, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32 color) { DrawToolIcon(draw, center, icon, color, tool); });
             if (clicked || keyed(tool)) g_editor.tool = tool;
         }
-    }
+        const ImVec2 divider = ImGui::GetCursorScreenPos();
+        const float dividerY = std::floor(divider.y + kListDivider * 0.5f) + 0.5f;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(divider.x + 5.0f, dividerY), ImVec2(divider.x + width - 5.0f, dividerY), ImGui::GetColorU32(Palette::Divider));
+        ImGui::Dummy(ImVec2(width, kListDivider));
 
-    // How wide the tools draw, as the last row of their list.
-    void BrushRow(const ImVec2 size) {
-        static constexpr const char* brushes[]{"1", "2", "3", "4", "5"};
-        const float font = ImGui::GetFontSize();
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const float middle = origin.y + size.y * 0.5f;
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const float half = std::round(font * 0.09f * static_cast<float>(g_editor.brush + 1));
-        const ImVec2 icon(origin.x + IconMiddle(), std::round(middle));
-        draw->AddRectFilled(ImVec2(icon.x - half, icon.y - half), ImVec2(icon.x + half, icon.y + half), ImGui::GetColorU32(Palette::IconIdle), 1.0f);
-        draw->AddText(ImVec2(origin.x + NameStart(), std::floor(middle - font * 0.5f)), ImGui::GetColorU32(Palette::Text), "Brush");
-
-        const float left = NameStart() + ImGui::CalcTextSize("Brush").x + std::round(font * 0.6f);
-        const float height = (std::min)(size.y - 2.0f, ImGui::GetFrameHeight());
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + left, std::floor(middle - height * 0.5f)));
-        UiWidgets::Segmented("brush", brushes, IM_ARRAYSIZE(brushes), &g_editor.brush, size.x - left, height);
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::Dummy(size);
-    }
-
-    // Steps back and forth, and what replaces the whole drawing.
-    void Changes(CrosshairEditor::Edit& edit, const StruckKeys& keyed, const ImVec2 size, const bool empty) {
         Profile& profile = edit.profile;
-        const float glyph = ImGui::GetFontSize() * 1.75f;
+        const auto& squares = profile.drawing->squares;
+        const bool empty = std::all_of(squares.begin(), squares.end(), [](const std::uint8_t square) { return square == 0; });
         const auto widgetIcon = [&](const UiWidgets::Icon which) { return [=](ImDrawList* draw, const ImVec2 center, const ImU32 color) { UiWidgets::DrawIcon(draw, which, center, glyph, color); }; };
         if (ListEntry("undo", {"Undo", "Ctrl+Z", nullptr, false, CrosshairHistory::CanUndo()}, size, widgetIcon(UiWidgets::Icon::Undo)) || keyed(EditorKeys::Command::Undo)) edit.replacement = CrosshairHistory::Undo();
         if (ListEntry("redo", {"Redo", "Ctrl+Y", nullptr, false, CrosshairHistory::CanRedo()}, size, widgetIcon(UiWidgets::Icon::Redo)) || keyed(EditorKeys::Command::Redo)) edit.replacement = CrosshairHistory::Redo();
         g_editor.steppedInHistory = edit.replacement.has_value();
         const bool failed = ImGui::GetTime() < g_editor.pasteFailedAt + kPasteMessageSeconds;
-        const bool paste = ListEntry("paste", {failed ? "None copied" : "Paste picture", "Ctrl+V", "Draws a picture or picture file you copied. It keeps the most detail at 1x size in game."}, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32 color) { DrawPictureIcon(draw, center, ToolIconSize(), color); });
+        const bool paste = ListEntry("paste", {failed ? "None copied" : "Paste picture", "Ctrl+V", "Draws a picture or picture file you copied. It keeps the most detail at 1x size in game."}, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32 color) { DrawPictureIcon(draw, center, icon, color); });
         PastePicture(profile, paste || keyed(EditorKeys::Command::Paste));
+        // Its icon is the colour it gives.
+        const bool colorAll = ListEntry("colorAll", {"Colour all", "", "Gives the whole crosshair the chosen colour.", false, !empty}, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32) {
+            const ImVec2 half(icon, icon);
+            draw->AddRectFilled(center - half, center + half, ImGui::GetColorU32(profile.drawing->colors[g_editor.color]), 3.0f);
+            draw->AddRect(center - half, center + half, ImGui::GetColorU32(Palette::IconIdle), 3.0f);
+        });
+        if (colorAll) ColorEverything(profile);
         if (ListEntry("clear", {"Clear", "Del", nullptr, false, !empty}, size, widgetIcon(UiWidgets::Icon::Delete)) || (keyed(EditorKeys::Command::Clear) && !empty)) {
             // The colours of a pasted picture go with it, the chosen one stays.
             Drawing cleared;
             g_editor.color = cleared.SquareFor(CrosshairEditor::Color(*profile.drawing)) - 1;
             profile.drawing = SharedDrawing(cleared);
         }
+        ImGui::PopStyleVar();
     }
 
-    // ---- Colours ----------------------------------------------------------
+    // ---- Brush and colours -------------------------------------------------
+
+    void DrawPlusOrMinus(ImDrawList* draw, const ImVec2 center, const float size, const ImU32 color, const int plus) {
+        const float arm = size * 0.8f;
+        draw->AddLine(ImVec2(center.x - arm, center.y), ImVec2(center.x + arm, center.y), color, 1.8f);
+        if (plus) draw->AddLine(ImVec2(center.x, center.y - arm), ImVec2(center.x, center.y + arm), color, 1.8f);
+    }
+
+    void BrushRow() {
+        static constexpr const char* brushes[]{"1", "2", "3", "4", "5"};
+        static constexpr UiWidgets::Segment mirrors[]{{"Off", nullptr, true, "Draws only where you do."}, {"2", nullptr, true, "Repeats what you draw left and right."}, {"4", nullptr, true, "Repeats what you draw left, right, up and down."}, {"8", nullptr, true, "Repeats what you draw on every side and across the diagonals."}};
+        const float font = ImGui::GetFontSize();
+        const float height = ImGui::GetFrameHeight();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float right = origin.x + ImGui::GetContentRegionAvail().x;
+        const auto label = [&](const char* text) {
+            const ImVec2 position = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddText(ImVec2(position.x, std::floor(position.y + (height - font) * 0.5f)), ImGui::GetColorU32(Palette::TextMuted), text);
+            ImGui::Dummy(ImVec2(ImGui::CalcTextSize(text).x, height));
+            ImGui::SameLine(0.0f, std::round(font * 0.6f));
+        };
+        label("Brush");
+        UiWidgets::Segmented("brush", brushes, IM_ARRAYSIZE(brushes), &g_editor.brush, std::round(font * 8.0f));
+        ImGui::SameLine(0.0f, std::round(font * 1.4f));
+        label("Mirror");
+        UiWidgets::Segmented("mirror", mirrors, IM_ARRAYSIZE(mirrors), &g_editor.mirror, std::round(font * 8.8f));
+
+        constexpr float spacing = 4.0f;
+        const float labelWidth = ImGui::CalcTextSize("Zoom").x + std::round(font * 0.6f);
+        ImGui::SetCursorScreenPos(ImVec2(right - height * 2.0f - spacing - labelWidth, origin.y));
+        label("Zoom");
+        ImGui::BeginDisabled(g_editor.zoom == 0);
+        if (UiWidgets::ChoiceTile("zoomOut", "Zoom out", false, ImVec2(height, height), DrawPlusOrMinus, 0)) --g_editor.zoom;
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, spacing);
+        ImGui::BeginDisabled(g_editor.zoom == kClosestZoom);
+        if (UiWidgets::ChoiceTile("zoomIn", "Zoom in", false, ImVec2(height, height), DrawPlusOrMinus, 1)) ++g_editor.zoom;
+        ImGui::EndDisabled();
+    }
 
     // Changes the chosen colour, and everything drawn in it with it.
     void EditColor(Profile& profile, const ImVec2 size) {
         const float font = ImGui::GetFontSize();
         const ImU32 color = profile.drawing->colors[g_editor.color];
-        const auto drawColor = [&](ImDrawList* draw, const ImVec2 center, const ImU32) {
-            const float half = std::round(font * 0.45f);
-            const ImVec2 middle(std::round(center.x), std::round(center.y));
-            const ImVec2 minimum(middle.x - half, middle.y - half);
-            const ImVec2 maximum(middle.x + half, middle.y + half);
-            ImGui::RenderColorRectWithAlphaCheckerboard(draw, minimum, maximum, ImGui::GetColorU32(color), half, ImVec2(0.0f, 0.0f), 3.0f);
-            draw->AddRect(minimum, maximum, ImGui::GetColorU32(Palette::IconIdle), 3.0f);
+        constexpr float wellWidth = 2.2f;
+        const auto drawWell = [&](ImDrawList* draw, const ImVec2 center, const ImU32) {
+            const ImVec2 half(std::round(font * wellWidth * 0.5f), std::round(font * 0.55f));
+            constexpr float rounding = 5.0f;
+            ImGui::RenderColorRectWithAlphaCheckerboard(draw, center - half, center + half, ImGui::GetColorU32(color), half.y, ImVec2(0.0f, 0.0f), rounding);
+            draw->AddRect(center - half, center + half, ImGui::GetColorU32(Palette::BorderStrong), rounding);
         };
-        if (ListEntry("editColor", {"Edit colour", "", "Everything drawn in this colour changes with it."}, size, drawColor)) ImGui::OpenPopup("##editColor");
-        ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x + 6.0f, ImGui::GetItemRectMin().y), ImGuiCond_Appearing, ImVec2(0.0f, 0.5f));
+        const bool clicked = ListEntry("editColor", {"Edit colour", "", "Everything drawn in this colour changes with it."}, size, drawWell, wellWidth);
+        if (clicked) ImGui::OpenPopup("##editColor");
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 12.0f));
-        // The list packs its rows without spacing.
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 8.0f));
         if (ImGui::BeginPopup("##editColor")) {
             // Fully see-through squares would be on the canvas without anyone seeing them.
             constexpr float leastOpacity = 0.05f;
@@ -615,32 +619,18 @@ namespace {
                 recolored.ChangeColor(g_editor.color, ImGui::ColorConvertFloat4ToU32(edited));
                 profile.drawing = SharedDrawing(recolored);
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar();
     }
 
-    constexpr int kSwatchesInRow = 5;
-    constexpr int kSwatchRows = (Drawing::kColorCount + kSwatchesInRow - 1) / kSwatchesInRow;
-    constexpr float kSwatchGap = 5.0f;
-
-    float SwatchStep() {
-        return (CrosshairEditor::ToolsWidth() + kSwatchGap) / static_cast<float>(kSwatchesInRow);
-    }
-
-    // With the gap after them.
-    float SwatchesHeight() {
-        return std::floor(SwatchStep()) * static_cast<float>(kSwatchRows);
-    }
-
-    void ColorSwatches(const Drawing& drawing) {
-        const float step = SwatchStep();
-        const float size = std::floor(step - kSwatchGap);
+    void ColorSwatches(const Drawing& drawing, const float width, const float height) {
+        constexpr float spacing = 5.0f;
+        const float size = std::floor((std::min)(height, (width + spacing) / Drawing::kColorCount - spacing));
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         for (int index = 0; index < Drawing::kColorCount; ++index) {
             ImGui::PushID(index);
-            const ImVec2 minimum(origin.x + std::floor(step * static_cast<float>(index % kSwatchesInRow)), origin.y + std::floor(step) * static_cast<float>(index / kSwatchesInRow));
+            const ImVec2 minimum(origin.x + (size + spacing) * static_cast<float>(index), origin.y + std::floor((height - size) * 0.5f));
             const ImVec2 maximum(minimum.x + size, minimum.y + size);
             ImGui::SetCursorScreenPos(minimum);
             const bool clicked = ImGui::InvisibleButton("##swatch", ImVec2(size, size));
@@ -662,155 +652,11 @@ namespace {
             if (chosen) draw->AddRect(ImVec2(minimum.x + 1.0f, minimum.y + 1.0f), ImVec2(maximum.x - 1.0f, maximum.y - 1.0f), ImGui::GetColorU32(ImGuiCol_SliderGrab), Metrics::ControlRounding - 2.0f, 0, 2.0f);
             ImGui::PopID();
         }
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::Dummy(ImVec2(CrosshairEditor::ToolsWidth(), SwatchesHeight()));
-    }
-
-    void ColorRows(Profile& profile, const ImVec2 size, const bool empty) {
-        ColorSwatches(*profile.drawing);
-        EditColor(profile, size);
-        // Its icon is a crosshair in the colour it gives.
-        const bool colorAll = ListEntry("colorAll", {"Colour all", "", "Gives the whole crosshair the chosen colour.", false, !empty}, size, [&](ImDrawList* draw, const ImVec2 center, const ImU32) {
-            const float reach = std::round(ToolIconSize() * 1.1f);
-            const ImVec2 middle(std::round(center.x), std::round(center.y));
-            const ImU32 color = ImGui::GetColorU32(profile.drawing->colors[g_editor.color] | IM_COL32_A_MASK);
-            draw->AddRectFilled(ImVec2(middle.x - reach, middle.y - 1.5f), ImVec2(middle.x + reach, middle.y + 1.5f), color);
-            draw->AddRectFilled(ImVec2(middle.x - 1.5f, middle.y - reach), ImVec2(middle.x + 1.5f, middle.y + reach), color);
-        });
-        if (colorAll) ColorEverything(profile);
-    }
-
-    // ---- The tools beside the canvas -----------------------------------------
-
-    // The brush is a row among the tools, two follow the colours, and four change the whole drawing.
-    constexpr int kToolRows = EditorKeys::kToolCount + 1;
-    constexpr int kOtherRows = 6;
-    constexpr float kLeastDivider = 13.0f;
-
-    float LeastRow() {
-        return std::round(ImGui::GetFontSize() * 1.4f);
-    }
-
-    float LeastListHeight() {
-        return LeastRow() * static_cast<float>(kToolRows + kOtherRows) + SwatchesHeight() + kLeastDivider * 2.0f;
-    }
-
-    void ListDivider(const float height) {
-        const float width = CrosshairEditor::ToolsWidth();
-        const ImVec2 position = ImGui::GetCursorScreenPos();
-        const float y = std::floor(position.y + height * 0.5f) + 0.5f;
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(position.x, y), ImVec2(position.x + width, y), ImGui::GetColorU32(Palette::Divider));
-        ImGui::Dummy(ImVec2(width, height));
-    }
-
-    // Everything there is to do to the canvas, each with its key. One list ends where the canvas does.
-    void ToolLists(CrosshairEditor::Edit& edit, const ImVec2 position, const CrosshairEditor::Layout& layout) {
-        const float most = std::round(ImGui::GetFontSize() * 2.0f);
-        const float width = CrosshairEditor::ToolsWidth();
-        const float others = SwatchesHeight() + kLeastDivider;
-        ImVec2 row(width, 0.0f);
-        float divider = kLeastDivider;
-        if (layout.twoLists) {
-            row.y = std::floor((std::min)({layout.canvas / kToolRows, (layout.canvas - others) / kOtherRows, most}));
-        } else {
-            row.y = std::floor(std::clamp((layout.canvas - others - kLeastDivider) / (kToolRows + kOtherRows), LeastRow(), most));
-            divider = std::floor((layout.canvas - SwatchesHeight() - row.y * (kToolRows + kOtherRows)) * 0.5f);
-        }
-
-        const auto& squares = edit.profile.drawing->squares;
-        const bool empty = std::all_of(squares.begin(), squares.end(), [](const std::uint8_t square) { return square == 0; });
-        const StruckKeys keyed;
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        UiWidgets::BeginRegion(position, width);
-        Tools(keyed, row);
-        BrushRow(row);
-        if (layout.twoLists) {
-            UiWidgets::EndRegion();
-            UiWidgets::BeginRegion(ImVec2(position.x + width + CrosshairEditor::ToolsGap(), position.y), width);
-        } else {
-            ListDivider(divider);
-        }
-        ColorRows(edit.profile, row, empty);
-        ListDivider(divider);
-        Changes(edit, keyed, row, empty);
-        UiWidgets::EndRegion();
-        ImGui::PopStyleVar();
-    }
-
-    // ---- The line over the canvas ----------------------------------------------
-
-    void DrawPlusOrMinus(ImDrawList* draw, const ImVec2 center, const float size, const ImU32 color, const int plus) {
-        const float arm = size * 0.8f;
-        draw->AddLine(ImVec2(center.x - arm, center.y), ImVec2(center.x + arm, center.y), color, 1.8f);
-        if (plus) draw->AddLine(ImVec2(center.x, center.y - arm), ImVec2(center.x, center.y + arm), color, 1.8f);
-    }
-
-    float TitleWidth(const char* text) {
-        return std::ceil(OverlayMenuTheme::StrongFont()->CalcTextSizeA(std::round(ImGui::GetFontSize() * 0.86f), FLT_MAX, 0.0f, text).x) + 1.0f;
-    }
-
-    // A title on a line as tall as the controls beside it.
-    void LineTitle(const char* text, const ImVec2 position) {
-        const float top = position.y + std::floor((ImGui::GetFrameHeight() - UiWidgets::TitleLineHeight()) * 0.5f);
-        UiWidgets::BeginRegion(ImVec2(position.x, top), TitleWidth(text));
-        UiWidgets::TitleLine(text);
-        UiWidgets::EndRegion();
-    }
-
-    // What holds for the whole canvas, whatever the tool.
-    void CanvasLine(const ImVec2 position, const float width) {
-        static constexpr UiWidgets::Segment mirrors[]{{"Off", nullptr, true, "Draws only where you do."}, {"2", nullptr, true, "Repeats what you draw left and right."}, {"4", nullptr, true, "Repeats what you draw left, right, up and down."}, {"8", nullptr, true, "Repeats what you draw on every side and across the diagonals."}};
-        const float font = ImGui::GetFontSize();
-        const float height = ImGui::GetFrameHeight();
-        const float gap = std::round(font * 0.4f);
-        LineTitle("Mirror", position);
-        ImGui::SetCursorScreenPos(ImVec2(position.x + TitleWidth("Mirror") + gap, position.y));
-        UiWidgets::Segmented("mirror", mirrors, IM_ARRAYSIZE(mirrors), &g_editor.mirror, std::round(font * 8.8f));
-
-        constexpr float spacing = 4.0f;
-        const float buttons = position.x + width - height * 2.0f - spacing;
-        LineTitle("Zoom", ImVec2(buttons - gap - TitleWidth("Zoom"), position.y));
-        ImGui::SetCursorScreenPos(ImVec2(buttons, position.y));
-        ImGui::BeginDisabled(g_editor.zoom == 0);
-        if (UiWidgets::ChoiceTile("zoomOut", "Zoom out", false, ImVec2(height, height), DrawPlusOrMinus, 0)) --g_editor.zoom;
-        ImGui::EndDisabled();
-        ImGui::SameLine(0.0f, spacing);
-        ImGui::BeginDisabled(g_editor.zoom == kClosestZoom);
-        if (UiWidgets::ChoiceTile("zoomIn", "Zoom in", false, ImVec2(height, height), DrawPlusOrMinus, 1)) ++g_editor.zoom;
-        ImGui::EndDisabled();
-    }
-
-    // The line over the canvas and the mouse's buttons under it.
-    float AroundCanvas() {
-        return ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + InputHints::Height();
-    }
-
-    float ListsWidth(const bool twoLists) {
-        return (CrosshairEditor::ToolsWidth() + CrosshairEditor::ToolsGap()) * (twoLists ? 2.0f : 1.0f);
     }
 } // namespace
 
 namespace CrosshairEditor {
-    float ToolsWidth() {
-        return std::round(ImGui::GetFontSize() * 11.0f);
-    }
-
-    float ToolsGap() {
-        return UiWidgets::PageGrid().gap;
-    }
-
-    Layout Fit(const ImVec2& room) {
-        // At least as wide as the lines above and below it need.
-        const auto canvas = [&](const bool twoLists) { return std::floor((std::max)((std::min)(room.y - AroundCanvas(), room.x - ListsWidth(twoLists)), ImGui::GetFontSize() * 19.0f)); };
-        if (canvas(false) >= LeastListHeight()) return {canvas(false), false};
-        return {canvas(true), true};
-    }
-
-    ImVec2 Size(const Layout& layout) {
-        return ImVec2(ListsWidth(layout.twoLists) + layout.canvas, layout.canvas + AroundCanvas());
-    }
-
-    void Render(const std::string& champion, Edit& edit, const Layout& layout) {
+    void Render(const std::string& champion, Edit& edit, const float room) {
         if (g_editor.champion != champion) {
             g_editor.champion = champion;
             AdaptTo(edit.profile.drawing);
@@ -826,22 +672,41 @@ namespace CrosshairEditor {
         }
         EditorKeys::Listen(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput);
 
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const float canvasLeft = origin.x + ListsWidth(layout.twoLists);
-        LineTitle("Tools", origin);
-        if (layout.twoLists) LineTitle("Colour", ImVec2(origin.x + ToolsWidth() + ToolsGap(), origin.y));
-        CanvasLine(ImVec2(canvasLeft, origin.y), layout.canvas);
+        UiWidgets::BeginCard("canvas");
+        const float top = ImGui::GetCursorPosY();
+        const float spacing = ImGui::GetStyle().ItemSpacing.y;
+        BrushRow();
 
-        const float top = origin.y + ImGui::GetFrameHeightWithSpacing();
-        ToolLists(edit, ImVec2(origin.x, top), layout);
-        ImGui::SetCursorScreenPos(ImVec2(canvasLeft, top));
-        Canvas(edit.profile, ImVec2(layout.canvas, layout.canvas));
-        const float legend = top + layout.canvas + ImGui::GetStyle().ItemSpacing.y;
-        MouseLegend(ImVec2(canvasLeft, legend), layout.canvas);
+        // The card without the canvas, as the last frame laid it out.
+        static float rest = 0.0f;
+        const float font = ImGui::GetFontSize();
+        const float listWidth = std::round(font * 11.0f);
+        const float gap = std::round(font * 0.8f);
+        const float entryHeight = std::round(font * 1.62f);
+        const float listHeight = entryHeight * kListEntries + kListDivider;
+        const float width = ImGui::GetContentRegionAvail().x - listWidth - gap;
+        const float height = (std::max)((std::min)(width, room - rest), listHeight);
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        const ImVec2 canvasCorner(corner.x + listWidth + gap, corner.y);
+
+        // The list fills the canvas's height.
+        ToolList(edit, listWidth, std::floor((height - kListDivider) / kListEntries));
+        ImGui::SetCursorScreenPos(canvasCorner);
+        Canvas(edit.profile, ImVec2(width, height));
+        const ImVec2 legend(canvasCorner.x, canvasCorner.y + height + spacing);
+        MouseLegend(legend, width);
         // Under the other keys.
-        ShiftHint(ImVec2(origin.x, legend));
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::Dummy(Size(layout));
+        ShiftHint(ImVec2(corner.x + std::round(font * 0.4f), legend.y));
+
+        const ImVec2 colors(corner.x, legend.y + InputHints::Height() + spacing);
+        ImGui::SetCursorScreenPos(colors);
+        EditColor(edit.profile, ImVec2(listWidth, entryHeight));
+        ImGui::SetCursorScreenPos(ImVec2(canvasCorner.x, colors.y));
+        ColorSwatches(*edit.profile.drawing, width, entryHeight);
+        ImGui::SetCursorScreenPos(ImVec2(corner.x, colors.y + entryHeight));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        rest = colors.y + entryHeight - corner.y - height + (corner.y - ImGui::GetWindowPos().y) + top;
+        UiWidgets::EndCard();
     }
 
     void AdaptTo(const SharedDrawing& drawing) {
